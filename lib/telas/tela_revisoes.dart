@@ -1,19 +1,10 @@
 // lib/telas/tela_revisoes.dart
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../modelos/sessao_estudo.dart';
+import '../core/theme/vanguard_theme.dart';
+import '../core/utils/formatadores.dart';
+import '../domain/calculadores.dart';
+import '../state/estudos_controller.dart';
 import '../utilidades/gerador_cores.dart';
-
-// Estrutura tática para organizar cada missão pendente
-class ItemRevisao {
-  final SessaoEstudo sessao;
-  final int tipo; // 1 = 24h, 2 = 7d, 3 = 30d
-  final String titulo;
-  final int diasAtraso;
-
-  ItemRevisao(this.sessao, this.tipo, this.titulo, this.diasAtraso);
-}
 
 class TelaRevisoes extends StatefulWidget {
   const TelaRevisoes({super.key});
@@ -22,249 +13,315 @@ class TelaRevisoes extends StatefulWidget {
   State<TelaRevisoes> createState() => _TelaRevisoesState();
 }
 
-class _TelaRevisoesState extends State<TelaRevisoes> with AutomaticKeepAliveClientMixin {
-  
+class _TelaRevisoesState extends State<TelaRevisoes>
+    with AutomaticKeepAliveClientMixin {
   @override
-  bool get wantKeepAlive => true; // O escudo que evita o engasgo
+  bool get wantKeepAlive => true;
 
-  bool _carregando = true;
-  List<SessaoEstudo> _todasSessoes = [];
-  List<ItemRevisao> _missoesPendentes = [];
- 
-  @override
-  void initState() {
-    super.initState();
-    _varrerRadarDeRevisoes();
-    notificadorVanguard.addListener(_varrerRadarDeRevisoes); // Liga o rádio
-  }
-
-  @override
-  void dispose() {
-    notificadorVanguard.removeListener(_varrerRadarDeRevisoes); // Desliga o rádio
-    super.dispose();
-  }
-
-  Future<void> _varrerRadarDeRevisoes() async {
-    final prefs = await SharedPreferences.getInstance();
-    List<String> dadosSalvos = prefs.getStringList('sessoes_estudo') ?? [];
-    
-    _todasSessoes = dadosSalvos.map((jsonStr) => SessaoEstudo.fromJson(jsonDecode(jsonStr))).toList();
-    _missoesPendentes.clear();
-
-    DateTime agora = DateTime.now();
-
-    for (var sessao in _todasSessoes) {
-      Duration diferenca = agora.difference(sessao.data);
-
-      // Verifica 24 Horas
-      if (!sessao.rev24h && diferenca.inHours >= 24) {
-        _missoesPendentes.add(ItemRevisao(sessao, 1, 'Revisão de 24 Horas', diferenca.inDays));
-      }
-      // Verifica 7 Dias
-      if (!sessao.rev7d && diferenca.inDays >= 7) {
-        _missoesPendentes.add(ItemRevisao(sessao, 2, 'Revisão de 7 Dias', diferenca.inDays - 7));
-      }
-      // Verifica 30 Dias
-      if (!sessao.rev30d && diferenca.inDays >= 30) {
-        _missoesPendentes.add(ItemRevisao(sessao, 3, 'Revisão de 30 Dias', diferenca.inDays - 30));
-      }
-    }
-
-    // Organiza para mostrar as mais atrasadas/urgentes primeiro
-    _missoesPendentes.sort((a, b) => b.diasAtraso.compareTo(a.diasAtraso));
-
+  Future<void> _concluirRevisao(ItemRevisao item) async {
+    await estudosController.marcarRevisao(
+      item.sessao.id,
+      item.tipo,
+      concluida: true,
+    );
     if (!mounted) return;
-    setState(() {
-      _carregando = false;
-    });
-  }
-
-  Future<void> _marcarMissaoCumprida(ItemRevisao item) async {
-    int index = _todasSessoes.indexWhere((s) => s.data == item.sessao.data);
-    
-    if (index != -1) {
-      SessaoEstudo original = _todasSessoes[index];
-      
-      _todasSessoes[index] = SessaoEstudo(
-        materia: original.materia,
-        assunto: original.assunto,
-        tipoEstudo: original.tipoEstudo,
-        observacoes: original.observacoes,
-        duracaoSegundos: original.duracaoSegundos,
-        data: original.data,
-        totalQuestoes: original.totalQuestoes,
-        acertos: original.acertos,
-        rev24h: item.tipo == 1 ? true : original.rev24h,
-        rev7d: item.tipo == 2 ? true : original.rev7d,
-        rev30d: item.tipo == 3 ? true : original.rev30d,
-      );
-
-      final prefs = await SharedPreferences.getInstance();
-      List<String> sessoesSalvas = _todasSessoes.map((s) => jsonEncode(s.toJson())).toList();
-      await prefs.setStringList('sessoes_estudo', sessoesSalvas);
-
-      setState(() {
-        _missoesPendentes.remove(item);
-      });
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: Colors.white),
-              const SizedBox(width: 8),
-              Text('${item.titulo} concluída! Excelente.', style: const TextStyle(fontWeight: FontWeight.bold)),
-            ],
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${item.titulo} concluída!',
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            color: VanguardColors.onSuccess,
           ),
-          backgroundColor: const Color(0xFF81C784),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
         ),
-      );
-    }
+        backgroundColor: VanguardColors.success,
+        action: SnackBarAction(
+          label: 'DESFAZER',
+          textColor: VanguardColors.onSuccess,
+          onPressed: () {
+            estudosController.marcarRevisao(
+              item.sessao.id,
+              item.tipo,
+              concluida: false,
+            );
+          },
+        ),
+      ),
+    );
   }
 
- @override
+  @override
   Widget build(BuildContext context) {
-    super.build(context); // TEM DE TER ESTA LINHA AQUI!
+    super.build(context);
 
-    if (_carregando) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFF4DA6FF)));
-    }
+    return ListenableBuilder(
+      listenable: estudosController,
+      builder: (context, _) {
+        if (estudosController.carregando) {
+          return const Center(
+            child: CircularProgressIndicator(color: VanguardColors.primary),
+          );
+        }
 
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1C1C1C),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: _missoesPendentes.isEmpty ? const Color(0xFF81C784).withValues(alpha: 0.3) : const Color(0xFFE57373).withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    _missoesPendentes.isEmpty ? Icons.radar_rounded : Icons.warning_amber_rounded,
-                    color: _missoesPendentes.isEmpty ? const Color(0xFF81C784) : const Color(0xFFE57373),
-                    size: 36,
+        final resultado = RadarRevisoes.calcular(estudosController.sessoes);
+        final pendentes = resultado.pendentes;
+        final proximas = resultado.proximas;
+
+        return CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              sliver: SliverToBoxAdapter(
+                child: Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: VanguardTheme.cardDecoration(
+                    color: pendentes.isEmpty
+                        ? VanguardColors.success.withValues(alpha: 0.1)
+                        : VanguardColors.warning.withValues(alpha: 0.1),
+                    borderColor: pendentes.isEmpty
+                        ? VanguardColors.success.withValues(alpha: 0.4)
+                        : VanguardColors.warning.withValues(alpha: 0.4),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _missoesPendentes.isEmpty ? 'Radar Limpo' : '${_missoesPendentes.length} Revisões Pendentes',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _missoesPendentes.isEmpty ? 'Nenhum alvo de revisão detetado no momento.' : 'As suas matérias passadas precisam de reforço.',
-                          style: const TextStyle(fontSize: 13, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            
-            const SizedBox(height: 24),
-            
-            const Text(
-              'Alvos de Hoje',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-
-            Expanded(
-              child: _missoesPendentes.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.done_all_rounded, size: 64, color: Colors.grey.shade800),
-                          const SizedBox(height: 16),
-                          Text('Todas as revisões em dia!', style: TextStyle(color: Colors.grey.shade600, fontSize: 16)),
-                        ],
+                  child: Row(
+                    children: [
+                      Icon(
+                        pendentes.isEmpty
+                            ? Icons.done_all_rounded
+                            : Icons.notifications_active_rounded,
+                        color: pendentes.isEmpty
+                            ? VanguardColors.success
+                            : VanguardColors.warning,
+                        size: 32,
                       ),
-                    )
-                  : ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: _missoesPendentes.length,
-                      itemBuilder: (context, index) {
-                        final item = _missoesPendentes[index];
-                        Color corMateria = GeradorCores.obterCor(item.sessao.materia);
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              pendentes.isEmpty
+                                  ? 'Tudo em dia!'
+                                  : Formatadores.plural(
+                                      pendentes.length,
+                                      'Revisão Pendente',
+                                      'Revisões Pendentes',
+                                    ),
+                              style: const TextStyle(
+                                color: VanguardColors.textPrimary,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              pendentes.isEmpty
+                                  ? 'Nenhuma revisão vencida no momento. Continue registrando suas sessões.'
+                                  : 'Revise os conteúdos vencidos para fixar a memória de longo prazo.',
+                              style: const TextStyle(
+                                color: VanguardColors.textSecondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
 
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 16),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1C1C1C),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Colors.grey.shade800, width: 1),
+            if (pendentes.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverList.builder(
+                  itemCount: pendentes.length,
+                  itemBuilder: (context, index) {
+                    final item = pendentes[index];
+                    final corMateria = GeradorCores.obterCor(
+                      item.sessao.materia,
+                    );
+                    final textoAtraso = item.diasAtraso == 0
+                        ? 'Para hoje'
+                        : 'Atrasada há ${Formatadores.plural(item.diasAtraso, 'dia', 'dias')}';
+                    final corAtraso = item.diasAtraso > 0
+                        ? VanguardColors.danger
+                        : VanguardColors.warning;
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(16),
+                      decoration: VanguardTheme.cardDecoration(),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 4,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: corMateria,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: Row(
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  width: 4,
-                                  height: 50,
-                                  decoration: BoxDecoration(color: corMateria, borderRadius: BorderRadius.circular(4)),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    _badge(item.titulo, VanguardColors.primary),
+                                    _badge(textoAtraso, corAtraso),
+                                  ],
                                 ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        item.titulo,
-                                        style: const TextStyle(color: Color(0xFFE57373), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        item.sessao.materia,
-                                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                                      ),
-                                      if (item.sessao.assunto.trim().isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          item.sessao.assunto,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
-                                        ),
-                                      ],
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        "Estudado em: ${item.sessao.data.day.toString().padLeft(2, '0')}/${item.sessao.data.month.toString().padLeft(2, '0')}/${item.sessao.data.year}",
-                                        style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
-                                      ),
-                                    ],
+                                const SizedBox(height: 8),
+                                Text(
+                                  item.sessao.materia,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: VanguardColors.textPrimary,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                                IconButton(
-                                  onPressed: () => _marcarMissaoCumprida(item),
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: const Color(0xFF81C784).withValues(alpha: 0.1),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    padding: const EdgeInsets.all(12),
+                                if (item.sessao.assunto.isNotEmpty)
+                                  Text(
+                                    item.sessao.assunto,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: VanguardColors.textSecondary,
+                                      fontSize: 13,
+                                    ),
                                   ),
-                                  icon: const Icon(Icons.check_rounded, color: Color(0xFF81C784)),
-                                ),
                               ],
                             ),
                           ),
-                        );
-                      },
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Marcar como revisado',
+                            onPressed: () => _concluirRevisao(item),
+                            style: IconButton.styleFrom(
+                              backgroundColor: VanguardColors.success,
+                              foregroundColor: VanguardColors.onSuccess,
+                              minimumSize: const Size(48, 48),
+                            ),
+                            icon: const Icon(Icons.check_rounded),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            if (proximas.isNotEmpty) ...[
+              const SliverPadding(
+                padding: EdgeInsets.fromLTRB(20, 12, 20, 10),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    'Próximas Revisões (7 dias)',
+                    style: TextStyle(
+                      color: VanguardColors.textSecondary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
                     ),
-            ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                sliver: SliverList.builder(
+                  itemCount: proximas.length,
+                  itemBuilder: (context, index) {
+                    final prox = proximas[index];
+                    final corMateria = GeradorCores.obterCor(
+                      prox.sessao.materia,
+                    );
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      decoration: VanguardTheme.cardDecoration(radius: 14),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: corMateria,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  prox.sessao.materia,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: VanguardColors.textPrimary,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (prox.sessao.assunto.isNotEmpty)
+                                  Text(
+                                    prox.sessao.assunto,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: VanguardColors.textMuted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Em ${Formatadores.plural(prox.diasRestantes, 'dia', 'dias')}',
+                            style: const TextStyle(
+                              color: VanguardColors.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ],
+        );
+      },
+    );
+  }
+
+  Widget _badge(String texto, Color cor) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: cor.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        texto,
+        style: TextStyle(
+          color: cor,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
         ),
       ),
     );

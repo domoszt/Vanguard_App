@@ -14,15 +14,15 @@ Construído do zero em **Flutter**, o Vanguard foca-se na disciplina, retenção
 
 O aplicativo é dividido em 4 frentes principais de operação, perfeitamente sincronizadas:
 
-- ⏱️ **Foco (Cronômetro Tático):** Registo de tempo em tempo real com **HUD de Meta Diária**. Define a tua meta de horas, inicia a sessão e acompanha a barra de progresso visual (com indicador de excedente em modo de superação).
-- 📅 **Histórico:** Registo detalhado de todas as sessões. Consulta o que estudaste (Teoria, Questões, Simulados), quantas questões resolveste e o teu rácio de acertos.
-- 🔄 **Sistema de Revisões:** *(Em desenvolvimento/Expansão)* Algoritmo para garantir que o conhecimento não se perde com o tempo.
-- 📊 **Análise de Desempenho:** Gráficos e estatísticas brutas sobre o teu progresso diário, semanal e mensal. Sabe exatamente onde estás a investir o teu tempo.
+- ⏱️ **Foco (Cronômetro Tático):** Registro de tempo em tempo real com **HUD de Meta Diária**. Defina sua meta de horas, inicie a sessão e acompanhe a barra de progresso visual (com indicador de excedente em modo de superação).
+- 📅 **Histórico:** Registro detalhado de todas as sessões. Consulte o que estudou (Teoria, Questões, Simulados), quantas questões resolveu e sua taxa de acertos.
+- 🔄 **Sistema de Revisões:** Radar de revisões espaçadas (24h, 7d e 30d) para garantir que o conhecimento não se perca com o tempo.
+- 📊 **Análise de Desempenho:** Gráficos e estatísticas sobre o seu progresso diário, semanal e mensal. Saiba exatamente onde está investindo o seu tempo.
 
 ### 🛡️ Ferramentas Exclusivas
 - **Modo Prova:** Um simulador implacável para dias de teste. Sem pausas, apenas foco total.
-- **Segurança de Dados Offline:** Sistema de *Exportar/Importar Backup* por código cifrado (Base64). Os teus dados são teus, guardados localmente (`SharedPreferences`), sem necessidade de internet.
-- **Adição Manual:** Esqueceste-te de ligar o cronômetro? O painel de adição manual permite inserir sessões passadas com autocomplete inteligente de matérias e assuntos.
+- **Segurança de Dados Offline:** Sistema de *Exportar/Importar Backup* em Base64. Seus dados são seus, armazenados localmente (`SharedPreferences`), sem necessidade de internet.
+- **Adição Manual:** Esqueceu de ligar o cronômetro? O painel de adição manual permite inserir sessões passadas com autocomplete inteligente de matérias e assuntos.
 
 ## 🛠️ Tecnologias Utilizadas
 

@@ -1,9 +1,11 @@
 // lib/telas/tela_desempenho.dart
-import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../modelos/sessao_estudo.dart';
-import '../utilidades/gerador_cores.dart'; 
+import '../core/theme/vanguard_theme.dart';
+import '../core/utils/formatadores.dart';
+import '../domain/calculadores.dart';
+import '../state/estudos_controller.dart';
+import '../utilidades/gerador_cores.dart';
 
 class TelaDesempenho extends StatefulWidget {
   const TelaDesempenho({super.key});
@@ -12,246 +14,116 @@ class TelaDesempenho extends StatefulWidget {
   State<TelaDesempenho> createState() => _TelaDesempenhoState();
 }
 
-class _TelaDesempenhoState extends State<TelaDesempenho> with AutomaticKeepAliveClientMixin {
-  
+class _TelaDesempenhoState extends State<TelaDesempenho>
+    with AutomaticKeepAliveClientMixin {
   @override
-  bool get wantKeepAlive => true; // O escudo que evita o engasgo
+  bool get wantKeepAlive => true;
 
-  bool _carregando = true;
-  bool _mostrarGraficoBarras = true;
-  bool _verAssuntos = false; 
-  bool _pioresPrimeiro = true; 
-  
-  final Map<DateTime, Map<String, int>> _questoesPorDia = {};
-  final List<DateTime> _ultimos7Dias = [];
-  
-  int _maiorTotalNaSemana = 0;
-  int _totalSemana = 0;
-  int _acertosSemana = 0;
+  PeriodoAnalise _periodo = PeriodoAnalise.seteDias;
+  bool _verTempo = false; // false = Questões & Precisão, true = Tempo de Estudo
+  bool _verGraficoLinhas = false;
+  bool _verAssuntos = false;
+  bool _ordemPioresPrimeiro = true;
 
-  List<Map<String, dynamic>> _listaRaioXMaterias = [];
-  List<Map<String, dynamic>> _listaRaioXAssuntos = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _processarDadosDeQuestoes();
-    notificadorVanguard.addListener(_processarDadosDeQuestoes); // Liga o rádio
+  Color _corPrecisao(double perc) {
+    if (perc < 50) return VanguardColors.danger;
+    if (perc < 70) return VanguardColors.warning;
+    return VanguardColors.success;
   }
 
-  @override
-  void dispose() {
-    notificadorVanguard.removeListener(_processarDadosDeQuestoes); // Desliga o rádio
-    super.dispose();
-  }
-
-  DateTime _zerarHorario(DateTime data) {
-    return DateTime(data.year, data.month, data.day);
-  }
-
-  Future<void> _processarDadosDeQuestoes() async {
-    final prefs = await SharedPreferences.getInstance();
-    List<String> dadosSalvos = prefs.getStringList('sessoes_estudo') ?? [];
-    
-    List<SessaoEstudo> todasSessoes = dadosSalvos.map((jsonStr) {
-      return SessaoEstudo.fromJson(jsonDecode(jsonStr));
-    }).toList();
-
-    _questoesPorDia.clear();
-    DateTime hoje = _zerarHorario(DateTime.now());
-    
-    Map<String, Map<String, int>> mapMaterias = {};
-    Map<String, Map<String, int>> mapAssuntos = {};
-    
-    for (var sessao in todasSessoes) {
-      if (sessao.totalQuestoes != null && sessao.acertos != null && sessao.totalQuestoes! > 0) {
-        DateTime diaLimpo = _zerarHorario(sessao.data);
-        
-        if (!_questoesPorDia.containsKey(diaLimpo)) {
-          _questoesPorDia[diaLimpo] = {'total': 0, 'acertos': 0};
-        }
-        _questoesPorDia[diaLimpo]!['total'] = _questoesPorDia[diaLimpo]!['total']! + sessao.totalQuestoes!;
-        _questoesPorDia[diaLimpo]!['acertos'] = _questoesPorDia[diaLimpo]!['acertos']! + sessao.acertos!;
-
-        int diferencaDias = hoje.difference(diaLimpo).inDays;
-        if (diferencaDias >= 0 && diferencaDias <= 6) {
-          if (!mapMaterias.containsKey(sessao.materia)) {
-            mapMaterias[sessao.materia] = {'total': 0, 'acertos': 0};
-          }
-          mapMaterias[sessao.materia]!['total'] = mapMaterias[sessao.materia]!['total']! + sessao.totalQuestoes!;
-          mapMaterias[sessao.materia]!['acertos'] = mapMaterias[sessao.materia]!['acertos']! + sessao.acertos!;
-
-          String nomeAssunto = sessao.assunto.trim().isEmpty ? 'Geral' : sessao.assunto.trim();
-          String chaveAssunto = '${sessao.materia}: $nomeAssunto';
-          
-          if (!mapAssuntos.containsKey(chaveAssunto)) {
-            mapAssuntos[chaveAssunto] = {'total': 0, 'acertos': 0};
-          }
-          mapAssuntos[chaveAssunto]!['total'] = mapAssuntos[chaveAssunto]!['total']! + sessao.totalQuestoes!;
-          mapAssuntos[chaveAssunto]!['acertos'] = mapAssuntos[chaveAssunto]!['acertos']! + sessao.acertos!;
-        }
-      }
-    }
-
-    _listaRaioXMaterias = mapMaterias.entries.map((e) {
-      return {
-        'nome': e.key,
-        'materia_base': e.key, // Guarda o nome base para gerar a cor
-        'total': e.value['total'],
-        'acertos': e.value['acertos'],
-        'percentual': (e.value['acertos']! / e.value['total']!) * 100,
-      };
-    }).toList();
-
-    _listaRaioXAssuntos = mapAssuntos.entries.map((e) {
-      return {
-        'nome': e.key,
-        'materia_base': e.key.split(':').first.trim(), // Extrai a matéria base para herdar a cor!
-        'total': e.value['total'],
-        'acertos': e.value['acertos'],
-        'percentual': (e.value['acertos']! / e.value['total']!) * 100,
-      };
-    }).toList();
-
-    _ordenarListasRaioX();
-
-    _ultimos7Dias.clear();
-    _maiorTotalNaSemana = 0;
-    _totalSemana = 0;
-    _acertosSemana = 0;
-
-    for (int i = 6; i >= 0; i--) {
-      DateTime diaAnterior = hoje.subtract(Duration(days: i));
-      _ultimos7Dias.add(diaAnterior);
-      
-      int totalDoDia = _questoesPorDia[diaAnterior]?['total'] ?? 0;
-      int acertosDoDia = _questoesPorDia[diaAnterior]?['acertos'] ?? 0;
-
-      _totalSemana += totalDoDia;
-      _acertosSemana += acertosDoDia;
-
-      if (totalDoDia > _maiorTotalNaSemana) {
-        _maiorTotalNaSemana = totalDoDia;
-      }
-    }
-
-    // CODE REVIEW: Proteção de ciclo de vida adicionada!
-    if (!mounted) return;
-
-    setState(() {
-      _carregando = false;
-    });
-  }
-
-  void _ordenarListasRaioX() {
-    int sortFunc(Map<String, dynamic> a, Map<String, dynamic> b) {
-      if (_pioresPrimeiro) {
-        return a['percentual'].compareTo(b['percentual']); 
-      } else {
-        return b['percentual'].compareTo(a['percentual']); 
-      }
-    }
-    _listaRaioXMaterias.sort(sortFunc);
-    _listaRaioXAssuntos.sort(sortFunc);
-  }
-
-  String _obterInicialDoDia(int weekday) {
-    switch (weekday) {
-      case 1: return 'S'; 
-      case 2: return 'T'; 
-      case 3: return 'Q'; 
-      case 4: return 'Q'; 
-      case 5: return 'S'; 
-      case 6: return 'S'; 
-      case 7: return 'D'; 
-      default: return '';
-    }
-  }
-
-  Widget _construirGraficoBarrasDuplas() {
+  Widget _construirSeletorPeriodo() {
+    const itens = [
+      (PeriodoAnalise.seteDias, '7 dias'),
+      (PeriodoAnalise.trintaDias, '30 dias'),
+      (PeriodoAnalise.tudo, 'Tudo'),
+    ];
     return Container(
-      key: const ValueKey('barras'),
-      height: 260, 
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1C),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade900),
+      padding: const EdgeInsets.all(4),
+      decoration: VanguardTheme.cardDecoration(radius: 12),
+      child: Row(
+        children: itens.map((entry) {
+          final ativo = _periodo == entry.$1;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _periodo = entry.$1),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: ativo ? VanguardColors.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  entry.$2,
+                  style: TextStyle(
+                    color: ativo
+                        ? VanguardColors.onPrimary
+                        : VanguardColors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
       ),
-      child: Column(
-        children: [
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.square, color: Color(0xFF4DA6FF), size: 12),
-              SizedBox(width: 6),
-              Text('Total', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              SizedBox(width: 16),
-              Icon(Icons.square, color: Color(0xFF81C784), size: 12),
-              SizedBox(width: 6),
-              Text('Acertos', style: TextStyle(color: Colors.grey, fontSize: 12)),
-            ],
-          ),
-          const SizedBox(height: 24),
-          
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: _ultimos7Dias.map((dia) {
-                int totalDesteDia = _questoesPorDia[dia]?['total'] ?? 0;
-                int acertosDesteDia = _questoesPorDia[dia]?['acertos'] ?? 0;
-                
-                double alturaTotal = 4.0; 
-                double alturaAcertos = 4.0;
-                
-                if (_maiorTotalNaSemana > 0 && totalDesteDia > 0) {
-                  alturaTotal = (totalDesteDia / _maiorTotalNaSemana) * 120; 
-                  alturaAcertos = (acertosDesteDia / _maiorTotalNaSemana) * 120; 
-                  
-                  if (alturaTotal < 4.0) alturaTotal = 4.0; 
-                  if (alturaAcertos < 4.0 && acertosDesteDia > 0) alturaAcertos = 4.0;
-                }
-                
-                bool isHoje = dia.isAtSameMomentAs(_zerarHorario(DateTime.now()));
+    );
+  }
 
-                return Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          width: 10, 
-                          height: alturaTotal,
-                          decoration: BoxDecoration(
-                            color: totalDesteDia > 0 ? const Color(0xFF4DA6FF) : const Color(0xFF2D2D2D),
-                            borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Container(
-                          width: 10, 
-                          height: acertosDesteDia > 0 ? alturaAcertos : 4.0, 
-                          decoration: BoxDecoration(
-                            color: acertosDesteDia > 0 ? const Color(0xFF81C784) : const Color(0xFF2D2D2D),
-                            borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _obterInicialDoDia(dia.weekday),
-                      style: TextStyle(
-                        color: isHoje ? const Color(0xFF4DA6FF) : Colors.grey, 
-                        fontSize: 12,
-                        fontWeight: isHoje ? FontWeight.bold : FontWeight.normal,
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
+  Widget _construirSeletorModo() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: VanguardTheme.cardDecoration(radius: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _verTempo = false),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: !_verTempo ? VanguardColors.surface2 : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Questões & Precisão',
+                  style: TextStyle(
+                    color: !_verTempo
+                        ? VanguardColors.textPrimary
+                        : VanguardColors.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _verTempo = true),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _verTempo ? VanguardColors.surface2 : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Tempo de Estudo',
+                  style: TextStyle(
+                    color: _verTempo
+                        ? VanguardColors.textPrimary
+                        : VanguardColors.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -259,414 +131,783 @@ class _TelaDesempenhoState extends State<TelaDesempenho> with AutomaticKeepAlive
     );
   }
 
-  Widget _construirGraficoLinhas() {
-    return Container(
-      key: const ValueKey('linhas'),
-      height: 260, 
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1C),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade900),
-      ),
-      child: Column(
-        children: [
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+  Widget _construirGraficoQuestoes(ResumoAnalitico resumo) {
+    if (resumo.maiorVolumeDiario == 0) {
+      return Container(
+        height: 150,
+        padding: const EdgeInsets.all(20),
+        decoration: VanguardTheme.cardDecoration(),
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.circle, color: Color(0xFF4DA6FF), size: 10),
-              SizedBox(width: 6),
-              Text('Total', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              SizedBox(width: 16),
-              Icon(Icons.circle, color: Color(0xFF81C784), size: 10),
-              SizedBox(width: 6),
-              Text('Acertos', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              Icon(
+                Icons.query_stats_rounded,
+                color: VanguardColors.textMuted,
+                size: 32,
+              ),
+              SizedBox(height: 8),
+              Text(
+                'Resolva questões para ver sua evolução dos últimos 7 dias.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: VanguardColors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 24),
-          
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8.0),
-              child: Stack(
-                children: [
-                  CustomPaint(
-                    size: const Size(double.infinity, double.infinity),
-                    painter: _GraficoLinhasPainter(
-                      questoesPorDia: _questoesPorDia,
-                      dias: _ultimos7Dias,
-                      maiorValor: _maiorTotalNaSemana,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+        ),
+      );
+    }
+
+    final hoje = Formatadores.zerarHorario(DateTime.now());
+    if (_verGraficoLinhas) {
+      return Container(
+        height: 210,
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 14),
+        decoration: VanguardTheme.cardDecoration(),
+        child: CustomPaint(
+          painter: _GraficoLinhasPainter(
+            dias: resumo.ultimos7Dias,
+            questoesPorDia: resumo.questoesPorDia,
+            acertosPorDia: resumo.acertosPorDia,
+            maiorVolume: resumo.maiorVolumeDiario,
           ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: _ultimos7Dias.map((dia) {
-              bool isHoje = dia.isAtSameMomentAs(_zerarHorario(DateTime.now()));
-              return SizedBox(
-                width: 20, 
-                child: Text(
-                  _obterInicialDoDia(dia.weekday),
-                  textAlign: TextAlign.center,
+          child: const SizedBox.expand(),
+        ),
+      );
+    }
+
+    return Container(
+      height: 195,
+      padding: const EdgeInsets.fromLTRB(12, 18, 12, 14),
+      decoration: VanguardTheme.cardDecoration(),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: resumo.ultimos7Dias.map((dia) {
+          final total = resumo.questoesPorDia[dia] ?? 0;
+          final acertos = resumo.acertosPorDia[dia] ?? 0;
+          final alturaTotal = total > 0
+              ? ((total / resumo.maiorVolumeDiario) * 100).clamp(10.0, 100.0)
+              : 6.0;
+          final alturaAcertos = total > 0
+              ? ((acertos / resumo.maiorVolumeDiario) * 100).clamp(4.0, alturaTotal)
+              : 0.0;
+          final isHoje = dia.isAtSameMomentAs(hoje);
+
+          return Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text(
+                  total > 0 ? '$acertos/$total' : '',
+                  style: const TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 10,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    Container(
+                      width: 22,
+                      height: alturaTotal,
+                      decoration: BoxDecoration(
+                        color: total > 0
+                            ? VanguardColors.primary.withValues(alpha: 0.28)
+                            : VanguardColors.surface2,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    if (alturaAcertos > 0)
+                      Container(
+                        width: 22,
+                        height: alturaAcertos,
+                        decoration: BoxDecoration(
+                          color: VanguardColors.success,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  Formatadores.inicialDoDia(dia.weekday),
                   style: TextStyle(
-                    color: isHoje ? const Color(0xFF4DA6FF) : Colors.grey, 
+                    color: isHoje
+                        ? VanguardColors.primary
+                        : VanguardColors.textMuted,
                     fontSize: 12,
                     fontWeight: isHoje ? FontWeight.bold : FontWeight.normal,
                   ),
                 ),
-              );
-            }).toList(),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _construirResumoQuestoes(ResumoAnalitico resumo) {
+    final temQuestoes = resumo.totalQuestoes > 0;
+    final corTaxa = temQuestoes
+        ? _corPrecisao(resumo.percentualGeral)
+        : VanguardColors.textMuted;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: VanguardTheme.cardDecoration(),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Questões',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${resumo.totalQuestoes}',
+                  style: const TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Acertos',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${resumo.totalAcertos}',
+                  style: const TextStyle(
+                    color: VanguardColors.success,
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                const Text(
+                  'Precisão',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  temQuestoes
+                      ? '${resumo.percentualGeral.toStringAsFixed(1)}%'
+                      : '—',
+                  style: TextStyle(
+                    color: corTaxa,
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _construirRaioX() {
-    List<Map<String, dynamic>> listaAtual = _verAssuntos ? _listaRaioXAssuntos : _listaRaioXMaterias;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Diagnóstico de Precisão',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-            ),
-            TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  _pioresPrimeiro = !_pioresPrimeiro;
-                  _ordenarListasRaioX();
-                });
-              },
-              icon: Icon(
-                _pioresPrimeiro ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded, 
-                size: 16, 
-                color: const Color(0xFF4DA6FF)
-              ),
-              label: Text(
-                _pioresPrimeiro ? 'Piores 1º' : 'Melhores 1º',
-                style: const TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold, fontSize: 12),
-              ),
-              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 0)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        
-        Container(
-          decoration: BoxDecoration(
-            color: const Color(0xFF1C1C1C),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade800),
-          ),
-          child: Row(
+  Widget _construirResumoTempo(ResumoAnalitico resumo) {
+    final materias = resumo.materiasPorTempo;
+    if (resumo.tempoTotalSegundos <= 0 || materias.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: VanguardTheme.cardDecoration(),
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() { _verAssuntos = false; });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    decoration: BoxDecoration(
-                      color: !_verAssuntos ? const Color(0xFF4DA6FF).withValues(alpha: 0.2) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Center(
-                      child: Text('Matérias', style: TextStyle(color: !_verAssuntos ? const Color(0xFF4DA6FF) : Colors.grey, fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                ),
+              Icon(
+                Icons.pie_chart_outline_rounded,
+                color: VanguardColors.textMuted,
+                size: 36,
               ),
-              Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() { _verAssuntos = true; });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    decoration: BoxDecoration(
-                      color: _verAssuntos ? const Color(0xFF4DA6FF).withValues(alpha: 0.2) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Center(
-                      child: Text('Assuntos', style: TextStyle(color: _verAssuntos ? const Color(0xFF4DA6FF) : Colors.grey, fontWeight: FontWeight.bold)),
-                    ),
-                  ),
+              SizedBox(height: 8),
+              Text(
+                'Sem horas cronometradas neste período.',
+                style: TextStyle(
+                  color: VanguardColors.textSecondary,
+                  fontSize: 13,
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 24),
+      );
+    }
 
-        if (listaAtual.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 32.0),
-            child: Center(
-              child: Text(
-                'Sem dados suficientes nesta semana.\nResolva questões para ativar o Raio-X!',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey, fontSize: 14),
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: VanguardTheme.cardDecoration(),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 128,
+            height: 128,
+            child: CustomPaint(
+              painter: _GraficoPizzaPainter(
+                materias: materias,
+                tempoTotal: resumo.tempoTotalSegundos,
               ),
             ),
-          )
-        else
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(), 
-            itemCount: listaAtual.length,
-            itemBuilder: (context, index) {
-              final item = listaAtual[index];
-              double perc = item['percentual'];
-              
-              // O Motor de Cores entra em ação aqui!
-              Color corMateria = GeradorCores.obterCor(item['materia_base']);
-              
-              // O semáforo da barra de progresso continua igual para indicar perigo
-              Color corBarra = perc >= 70 ? const Color(0xFF81C784) : (perc >= 50 ? const Color(0xFFFF9900) : const Color(0xFFE57373));
-
-              return Container(
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C1C),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade900),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              // A BOLINHA DE COR DA MATÉRIA
-                              Icon(Icons.circle, color: corMateria, size: 12),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  item['nome'], 
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${perc.toStringAsFixed(1)}%', 
-                          style: TextStyle(color: corBarra, fontWeight: FontWeight.bold, fontSize: 18)
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 20.0), // Alinha com o texto, saltando a bolinha
-                      child: Text(
-                        '${item['acertos']} acertos em ${item['total']} questões', 
-                        style: const TextStyle(color: Colors.grey, fontSize: 12)
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: perc / 100,
-                        backgroundColor: const Color(0xFF2D2D2D),
-                        valueColor: AlwaysStoppedAnimation<Color>(corBarra),
-                        minHeight: 8,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
           ),
-      ],
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Tempo Total',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  Formatadores.duracaoCurta(resumo.tempoTotalSegundos),
+                  style: const TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  Formatadores.plural(
+                    materias.length,
+                    'matéria estudada',
+                    'matérias estudadas',
+                  ),
+                  style: const TextStyle(
+                    color: VanguardColors.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context); // TEM DE TER ESTA LINHA AQUI!
+    super.build(context);
 
-    if (_carregando) {
-      return const Center(child: CircularProgressIndicator(color: Color(0xFF4DA6FF)));
-    }
-    
-    double aproveitamentoSemana = _totalSemana > 0 ? (_acertosSemana / _totalSemana) * 100 : 0;
-    Color corAproveitamento = aproveitamentoSemana >= 70 ? const Color(0xFF81C784) : (aproveitamentoSemana >= 50 ? const Color(0xFFFF9900) : const Color(0xFFE57373));
+    return ListenableBuilder(
+      listenable: estudosController,
+      builder: (context, _) {
+        if (estudosController.carregando) {
+          return const Center(
+            child: CircularProgressIndicator(color: VanguardColors.primary),
+          );
+        }
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C1C),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey.shade900),
-                ),
+        final resumo = CalculadorEstatisticas.calcular(
+          estudosController.sessoes,
+          _periodo,
+        );
+
+        final materiasQ = List<DesempenhoMateria>.from(
+          resumo.materiasPorQuestoes,
+        )..sort((a, b) => _ordemPioresPrimeiro
+            ? a.percentualAcerto.compareTo(b.percentualAcerto)
+            : b.percentualAcerto.compareTo(a.percentualAcerto));
+
+        final assuntosQ = List<DesempenhoAssunto>.from(
+          resumo.assuntosPorQuestoes,
+        )..sort((a, b) => _ordemPioresPrimeiro
+            ? a.percentualAcerto.compareTo(b.percentualAcerto)
+            : b.percentualAcerto.compareTo(a.percentualAcerto));
+
+        return CustomScrollView(
+          physics: const BouncingScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+              sliver: SliverToBoxAdapter(
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('Aproveitamento nos últimos 7 dias', style: TextStyle(color: Colors.grey, fontSize: 14)),
+                    _construirSeletorPeriodo(),
+                    const SizedBox(height: 10),
+                    _construirSeletorModo(),
                     const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        Column(
-                          children: [
-                            Text('$_totalSemana', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white)),
-                            const Text('Questões', style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          ],
+
+                    if (_verTempo) ...[
+                      _construirResumoTempo(resumo),
+                      const SizedBox(height: 20),
+                      const Text(
+                        'Tempo por Matéria',
+                        style: TextStyle(
+                          color: VanguardColors.textPrimary,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
                         ),
-                        Container(width: 1, height: 40, color: Colors.grey.shade800),
-                        Column(
-                          children: [
-                            Text('${aproveitamentoSemana.toStringAsFixed(1)}%', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: corAproveitamento)),
-                            const Text('Acertos', style: TextStyle(color: Colors.grey, fontSize: 12)),
-                          ],
-                        ),
-                      ],
-                    ),
+                      ),
+                    ] else ...[
+                      _construirResumoQuestoes(resumo),
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Evolução (7 dias)',
+                            style: TextStyle(
+                              color: VanguardColors.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          SegmentedButton<bool>(
+                            segments: const [
+                              ButtonSegment(value: false, label: Text('Barras')),
+                              ButtonSegment(value: true, label: Text('Linhas')),
+                            ],
+                            selected: {_verGraficoLinhas},
+                            onSelectionChanged: (s) =>
+                                setState(() => _verGraficoLinhas = s.first),
+                            style: ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor: WidgetStateProperty.resolveWith(
+                                (states) => states.contains(WidgetState.selected)
+                                    ? VanguardColors.primary
+                                    : VanguardColors.surface1,
+                              ),
+                              foregroundColor: WidgetStateProperty.resolveWith(
+                                (states) => states.contains(WidgetState.selected)
+                                    ? VanguardColors.onPrimary
+                                    : VanguardColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _construirGraficoQuestoes(resumo),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration:
+                                  VanguardTheme.cardDecoration(radius: 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () =>
+                                          setState(() => _verAssuntos = false),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: !_verAssuntos
+                                              ? VanguardColors.surface2
+                                              : Colors.transparent,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          'Matérias',
+                                          style: TextStyle(
+                                            color: !_verAssuntos
+                                                ? VanguardColors.textPrimary
+                                                : VanguardColors.textMuted,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () =>
+                                          setState(() => _verAssuntos = true),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _verAssuntos
+                                              ? VanguardColors.surface2
+                                              : Colors.transparent,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          'Assuntos',
+                                          style: TextStyle(
+                                            color: _verAssuntos
+                                                ? VanguardColors.textPrimary
+                                                : VanguardColors.textMuted,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton.icon(
+                            onPressed: () => setState(
+                              () =>
+                                  _ordemPioresPrimeiro = !_ordemPioresPrimeiro,
+                            ),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              foregroundColor: VanguardColors.primary,
+                            ),
+                            icon: const Icon(Icons.swap_vert_rounded, size: 18),
+                            label: Text(
+                              _ordemPioresPrimeiro ? 'Piores 1º' : 'Melhores 1º',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
+            ),
 
-              const SizedBox(height: 40),
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Volume e Precisão',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                  TextButton.icon(
-                    onPressed: () {
-                      setState(() {
-                        _mostrarGraficoBarras = !_mostrarGraficoBarras;
-                      });
-                    },
-                    icon: const Icon(Icons.swap_horiz_rounded, color: Color(0xFF4DA6FF), size: 20),
-                    label: const Text('Mudar', style: TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold)),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      backgroundColor: const Color(0xFF4DA6FF).withValues(alpha: 0.1),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            if (_verTempo)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                sliver: SliverList.builder(
+                  itemCount: resumo.materiasPorTempo.length,
+                  itemBuilder: (context, index) {
+                    final item = resumo.materiasPorTempo[index];
+                    final perc = resumo.tempoTotalSegundos > 0
+                        ? (item.tempoSegundos / resumo.tempoTotalSegundos)
+                        : 0.0;
+                    final cor = GeradorCores.obterCor(item.materia);
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: VanguardTheme.cardDecoration(radius: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: cor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  item.materia,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: VanguardColors.textPrimary,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${Formatadores.duracaoCurta(item.tempoSegundos)} (${(perc * 100).toStringAsFixed(1)}%)',
+                                style: const TextStyle(
+                                  color: VanguardColors.textSecondary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: perc.clamp(0.0, 1.0),
+                              minHeight: 6,
+                              backgroundColor: VanguardColors.surface0,
+                              valueColor: AlwaysStoppedAnimation(cor),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              )
+            else if (_verAssuntos ? assuntosQ.isEmpty : materiasQ.isEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: SliverToBoxAdapter(
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: VanguardTheme.cardDecoration(),
+                    child: const Center(
+                      child: Text(
+                        'Nenhum dado de questões neste período.',
+                        style: TextStyle(
+                          color: VanguardColors.textSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+                sliver: SliverList.builder(
+                  itemCount: _verAssuntos ? assuntosQ.length : materiasQ.length,
+                  itemBuilder: (context, index) {
+                    final String titulo;
+                    final String materiaCor;
+                    final int acertos;
+                    final int total;
+                    final double perc;
 
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                transitionBuilder: (Widget child, Animation<double> animation) {
-                  return FadeTransition(opacity: animation, child: child);
-                },
-                child: _mostrarGraficoBarras ? _construirGraficoBarrasDuplas() : _construirGraficoLinhas(),
-              ),
-              
-              const SizedBox(height: 40),
-              
-              _construirRaioX(),
+                    if (_verAssuntos) {
+                      final a = assuntosQ[index];
+                      titulo = a.titulo;
+                      materiaCor = a.materiaBase;
+                      acertos = a.totalAcertos;
+                      total = a.totalQuestoes;
+                      perc = a.percentualAcerto;
+                    } else {
+                      final m = materiasQ[index];
+                      titulo = m.materia;
+                      materiaCor = m.materia;
+                      acertos = m.totalAcertos;
+                      total = m.totalQuestoes;
+                      perc = m.percentualAcerto;
+                    }
 
-              const SizedBox(height: 24),
-            ],
-          ),
-        ),
-      ),
+                    final corBarra = _corPrecisao(perc);
+                    final corMat = GeradorCores.obterCor(materiaCor);
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(14),
+                      decoration: VanguardTheme.cardDecoration(radius: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: corMat,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  titulo,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: VanguardColors.textPrimary,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '$acertos/$total (${perc.toStringAsFixed(0)}%)',
+                                style: TextStyle(
+                                  color: corBarra,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: (perc / 100).clamp(0.0, 1.0),
+                              minHeight: 6,
+                              backgroundColor: VanguardColors.surface0,
+                              valueColor: AlwaysStoppedAnimation(corBarra),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
 class _GraficoLinhasPainter extends CustomPainter {
-  final Map<DateTime, Map<String, int>> questoesPorDia;
   final List<DateTime> dias;
-  final int maiorValor;
+  final Map<DateTime, int> questoesPorDia;
+  final Map<DateTime, int> acertosPorDia;
+  final int maiorVolume;
 
-  _GraficoLinhasPainter({
-    required this.questoesPorDia,
+  const _GraficoLinhasPainter({
     required this.dias,
-    required this.maiorValor,
+    required this.questoesPorDia,
+    required this.acertosPorDia,
+    required this.maiorVolume,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (dias.isEmpty || maiorValor == 0) return;
+    if (maiorVolume <= 0 || dias.length < 2) return;
 
-    final double stepX = size.width / (dias.length > 1 ? dias.length - 1 : 1);
-    
-    final Paint linhaTotalPaint = Paint()
-      ..color = const Color(0xFF4DA6FF).withValues(alpha: 0.5) 
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
-      
-    final Paint linhaAcertosPaint = Paint()
-      ..color = const Color(0xFF81C784).withValues(alpha: 0.5) 
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
+    final alturaUtil = size.height - 26;
+    final passoX = size.width / (dias.length - 1);
 
-    final Paint pontoTotalPaint = Paint()..color = const Color(0xFF4DA6FF)..style = PaintingStyle.fill;
-    final Paint pontoAcertosPaint = Paint()..color = const Color(0xFF81C784)..style = PaintingStyle.fill;
-    final Paint mioloPontoPaint = Paint()..color = const Color(0xFF1C1C1C)..style = PaintingStyle.fill;
+    final paintTotal = Paint()
+      ..color = VanguardColors.primary
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
 
-    Path pathTotal = Path();
-    Path pathAcertos = Path();
+    final paintAcertos = Paint()
+      ..color = VanguardColors.success
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
 
-    List<Offset> pontosTotal = [];
-    List<Offset> pontosAcertos = [];
+    final pathTotal = Path();
+    final pathAcertos = Path();
 
     for (int i = 0; i < dias.length; i++) {
-      int total = questoesPorDia[dias[i]]?['total'] ?? 0;
-      int acertos = questoesPorDia[dias[i]]?['acertos'] ?? 0;
-
-      double x = i * stepX;
-      double yTotal = size.height - ((total / maiorValor) * size.height);
-      double yAcertos = size.height - ((acertos / maiorValor) * size.height);
-
-      pontosTotal.add(Offset(x, yTotal));
-      pontosAcertos.add(Offset(x, yAcertos));
+      final x = i * passoX;
+      final t = questoesPorDia[dias[i]] ?? 0;
+      final a = acertosPorDia[dias[i]] ?? 0;
+      final yT = alturaUtil - ((t / maiorVolume) * alturaUtil);
+      final yA = alturaUtil - ((a / maiorVolume) * alturaUtil);
 
       if (i == 0) {
-        pathTotal.moveTo(x, yTotal);
-        pathAcertos.moveTo(x, yAcertos);
+        pathTotal.moveTo(x, yT);
+        pathAcertos.moveTo(x, yA);
       } else {
-        pathTotal.lineTo(x, yTotal);
-        pathAcertos.lineTo(x, yAcertos);
+        pathTotal.lineTo(x, yT);
+        pathAcertos.lineTo(x, yA);
       }
+
+      canvas.drawCircle(
+        Offset(x, yT),
+        3.5,
+        Paint()..color = VanguardColors.primary,
+      );
+      canvas.drawCircle(
+        Offset(x, yA),
+        3.5,
+        Paint()..color = VanguardColors.success,
+      );
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: Formatadores.inicialDoDia(dias[i].weekday),
+          style: const TextStyle(color: VanguardColors.textMuted, fontSize: 11),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x - tp.width / 2, size.height - 16));
     }
 
-    canvas.drawPath(pathTotal, linhaTotalPaint);
-    canvas.drawPath(pathAcertos, linhaAcertosPaint);
+    canvas.drawPath(pathTotal, paintTotal);
+    canvas.drawPath(pathAcertos, paintAcertos);
+  }
 
-    for (var p in pontosTotal) {
-      canvas.drawCircle(p, 6, pontoTotalPaint); 
-      canvas.drawCircle(p, 3, mioloPontoPaint); 
-    }
-    for (var p in pontosAcertos) {
-      canvas.drawCircle(p, 6, pontoAcertosPaint); 
-      canvas.drawCircle(p, 3, mioloPontoPaint); 
+  @override
+  bool shouldRepaint(covariant _GraficoLinhasPainter oldDelegate) {
+    return oldDelegate.maiorVolume != maiorVolume ||
+        oldDelegate.questoesPorDia != questoesPorDia ||
+        oldDelegate.acertosPorDia != acertosPorDia;
+  }
+}
+
+class _GraficoPizzaPainter extends CustomPainter {
+  final List<DesempenhoMateria> materias;
+  final int tempoTotal;
+
+  const _GraficoPizzaPainter({
+    required this.materias,
+    required this.tempoTotal,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (tempoTotal <= 0 || materias.isEmpty) return;
+
+    final centro = Offset(size.width / 2, size.height / 2);
+    final raio = min(size.width, size.height) / 2;
+    final retangulo = Rect.fromCircle(center: centro, radius: raio - 8);
+
+    double anguloInicial = -pi / 2;
+    for (final m in materias) {
+      final varredura = (m.tempoSegundos / tempoTotal) * 2 * pi;
+      final paint = Paint()
+        ..color = GeradorCores.obterCor(m.materia)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 18;
+      canvas.drawArc(retangulo, anguloInicial, varredura, false, paint);
+      anguloInicial += varredura;
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _GraficoPizzaPainter oldDelegate) {
+    return oldDelegate.tempoTotal != tempoTotal ||
+        oldDelegate.materias.length != materias.length;
+  }
 }

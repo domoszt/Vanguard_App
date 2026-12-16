@@ -1,21 +1,28 @@
+// lib/main.dart
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; // <-- Biblioteca que permite controlar a tela
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'core/theme/vanguard_theme.dart';
 import 'servicos/cronometro_background_service.dart';
+import 'state/estudos_controller.dart';
 import 'telas/tela_base.dart';
 
-void main() {
-  // Garante que o motor do Flutter está pronto antes de dar ordens ao sistema
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  FlutterForegroundTask.initCommunicationPort();
-  CronometroBackgroundService.inicializar();
-  
-  // Trava o aplicativo EXCLUSIVAMENTE na vertical (Retrato)
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]).then((_) {
-    runApp(const MeuApp());
-  });
+  if (!kIsWeb) {
+    FlutterForegroundTask.initCommunicationPort();
+    CronometroBackgroundService.inicializar();
+  }
+
+  await estudosController.inicializar();
+
+  if (!kIsWeb) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+    ]);
+  }
+  runApp(const MeuApp());
 }
 
 class MeuApp extends StatelessWidget {
@@ -25,9 +32,7 @@ class MeuApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Vanguard',
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0F0F0F),
-      ),
+      theme: VanguardTheme.build(),
       home: const TelaBase(),
       debugShowCheckedModeBanner: false,
     );

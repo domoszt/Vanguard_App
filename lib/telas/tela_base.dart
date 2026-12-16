@@ -1,15 +1,17 @@
 // lib/telas/tela_base.dart
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'; 
-import 'package:shared_preferences/shared_preferences.dart';
-import 'tela_cronometro.dart';
-import 'tela_historico.dart';
-import 'tela_desempenho.dart';
-import 'tela_modo_prova.dart';
+import 'package:flutter/services.dart';
+import '../core/theme/vanguard_theme.dart';
+import '../core/utils/formatadores.dart';
+import '../data/repositories/backup_service.dart';
+import '../servicos/cronometro_background_service.dart';
+import '../state/estudos_controller.dart';
 import 'painel_adicionar_manual.dart';
+import 'tela_cronometro.dart';
+import 'tela_desempenho.dart';
+import 'tela_historico.dart';
+import 'tela_modo_prova.dart';
 import 'tela_revisoes.dart';
-import '../modelos/sessao_estudo.dart';
 
 class TelaBase extends StatefulWidget {
   const TelaBase({super.key});
@@ -18,272 +20,348 @@ class TelaBase extends StatefulWidget {
   State<TelaBase> createState() => _TelaBaseState();
 }
 
-class _TelaBaseState extends State<TelaBase> {
+class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
+  static const List<String> _titulosAbas = [
+    'Cronômetro',
+    'Histórico',
+    'Revisões',
+    'Desempenho',
+  ];
+
   int _indiceAtual = 0;
-  
-  // O NOVO MOTOR: Controlador das páginas deslizantes
-  late PageController _pageController;
+  late final PageController _pageController;
 
   @override
   void initState() {
     super.initState();
-    // Inicia o controlador na página zero (Cronómetro)
+    WidgetsBinding.instance.addObserver(this);
     _pageController = PageController(initialPage: _indiceAtual);
   }
 
   @override
   void dispose() {
-    // Destrói o controlador para poupar memória quando a app fechar
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
   }
 
-  void _atualizarDados() {
-    notificadorVanguard.value++; // Dispara o aviso para todas as abas!
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      estudosController.verificarViradaDeDia();
+    }
   }
 
-// ===========================================================================
-  // CONFIGURAÇÃO DA META DIÁRIA (COM VALIDAÇÃO)
-  // ===========================================================================
-  void _abrirConfiguracaoMeta() async {
-    final prefs = await SharedPreferences.getInstance();
-    int metaAtual = prefs.getInt('meta_diaria_segundos') ?? 0;
-    
-    // Desmontar os segundos em horas e minutos para preencher as caixas
-    int hAtual = metaAtual ~/ 3600;
-    int mAtual = (metaAtual % 3600) ~/ 60;
-    
-    final TextEditingController horasController = TextEditingController(
-      text: hAtual > 0 ? hAtual.toString() : ''
-    );
-    final TextEditingController minutosController = TextEditingController(
-      text: mAtual > 0 ? mAtual.toString() : ''
-    );
+  void _abrirConfiguracaoMeta() {
+    final metaAtual = estudosController.metaDiariaSegundos;
+    final hAtual = metaAtual ~/ 3600;
+    final mAtual = (metaAtual % 3600) ~/ 60;
 
-    if (!mounted) return;
+    final horasController =
+        TextEditingController(text: hAtual > 0 ? hAtual.toString() : '');
+    final minutosController =
+        TextEditingController(text: mAtual > 0 ? mAtual.toString() : '');
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1C),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Meta Diária de Estudos', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Defina o tempo que pretende estudar hoje:', style: TextStyle(color: Colors.grey, fontSize: 13)),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: horasController,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      labelText: 'Horas',
-                      labelStyle: TextStyle(color: Colors.grey.shade600),
-                      filled: true,
-                      fillColor: const Color(0xFF0F0F0F),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+      builder: (dialogContext) {
+        String? erroInline;
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text(
+                'Meta Diária de Estudos',
+                style: TextStyle(
+                  color: VanguardColors.textPrimary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Defina o tempo que pretende estudar hoje:',
+                    style: TextStyle(
+                      color: VanguardColors.textSecondary,
+                      fontSize: 13,
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: horasController,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          style: const TextStyle(
+                            color: VanguardColors.textPrimary,
+                          ),
+                          decoration: VanguardTheme.inputDecoration(
+                            label: 'Horas',
+                            hint: '0',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: minutosController,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(2),
+                          ],
+                          style: const TextStyle(
+                            color: VanguardColors.textPrimary,
+                          ),
+                          decoration: VanguardTheme.inputDecoration(
+                            label: 'Minutos',
+                            hint: '0',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (erroInline != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      erroInline!,
+                      style: const TextStyle(
+                        color: VanguardColors.danger,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(
+                    'Cancelar',
+                    style: TextStyle(color: VanguardColors.textSecondary),
+                  ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: TextField(
-                    controller: minutosController,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      labelText: 'Minutos',
-                      labelStyle: TextStyle(color: Colors.grey.shade600),
-                      filled: true,
-                      fillColor: const Color(0xFF0F0F0F),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                if (metaAtual > 0)
+                  TextButton(
+                    onPressed: () async {
+                      await estudosController.definirMetaDiaria(0);
+                      if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    },
+                    child: const Text(
+                      'Remover',
+                      style: TextStyle(color: VanguardColors.danger),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () async {
+                    final h = int.tryParse(horasController.text) ?? 0;
+                    final m = int.tryParse(minutosController.text) ?? 0;
+                    if (h > 24 || m > 59) {
+                      setDialogState(() {
+                        erroInline = 'Use no máximo 24 horas e 59 minutos.';
+                      });
+                      return;
+                    }
+                    final totalSegundos = (h * 3600) + (m * 60);
+                    if (totalSegundos <= 0) {
+                      setDialogState(() {
+                        erroInline = 'A meta precisa ser maior que zero.';
+                      });
+                      return;
+                    }
+                    await estudosController.definirMetaDiaria(totalSegundos);
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  },
+                  child: const Text(
+                    'Salvar',
+                    style: TextStyle(
+                      color: VanguardColors.primary,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
               ],
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 300), () {
+        horasController.dispose();
+        minutosController.dispose();
+      });
+    });
+  }
+
+  Future<void> _exportarBackup() async {
+    if (estudosController.sessoes.isEmpty &&
+        estudosController.metaDiariaSegundos == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Não há dados para exportar.',
+            style: TextStyle(
+              color: VanguardColors.onDanger,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          backgroundColor: VanguardColors.danger,
+        ),
+      );
+      return;
+    }
+
+    final codigo = estudosController.exportarBackupBase64();
+    await Clipboard.setData(ClipboardData(text: codigo));
+
+    if (!mounted) return;
+    final total = estudosController.sessoes.length;
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(
+              Icons.check_circle_outline_rounded,
+              color: VanguardColors.success,
+            ),
+            SizedBox(width: 8),
+            Text(
+              'Backup Copiado!',
+              style: TextStyle(
+                color: VanguardColors.textPrimary,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ],
         ),
+        content: Text(
+          'Código de backup V2 (${Formatadores.plural(total, 'sessão', 'sessões')} + meta diária) copiado para a área de transferência.\n\n'
+          'Cole-o em um bloco de notas, e-mail ou arquivo local para guardá-lo com segurança.',
+          style: const TextStyle(color: VanguardColors.textSecondary),
+        ),
         actions: [
           TextButton(
-            onPressed: () async {
-              // Botão Remover: Zera a meta e fecha o painel
-              await prefs.setInt('meta_diaria_segundos', 0);
-              if (mounted) Navigator.pop(context);
-              _atualizarDados();
-            },
-            child: const Text('Remover', style: TextStyle(color: Colors.redAccent)),
-          ),
-          TextButton(
-            onPressed: () async {
-              // Bloqueador: Captura o que o utilizador digitou
-              int h = int.tryParse(horasController.text) ?? 0;
-              int m = int.tryParse(minutosController.text) ?? 0;
-              
-              int totalSegundos = (h * 3600) + (m * 60);
-
-              // Validação: Se tentar meter 0 ou negativo, a barricada é ativada!
-              if (totalSegundos <= 0) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('A meta deve ser superior a zero! Para apagar, use o botão Remover.', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                    backgroundColor: Colors.redAccent,
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-                return; // Impede que o painel feche e não guarda nada
-              }
-
-              // Se passou na segurança, guarda e atualiza
-              await prefs.setInt('meta_diaria_segundos', totalSegundos);
-              if (mounted) Navigator.pop(context);
-              _atualizarDados();
-            },
-            child: const Text('Salvar', style: TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold)),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text(
+              'Entendido',
+              style: TextStyle(
+                color: VanguardColors.primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  // ===========================================================================
-  // SISTEMA DE SEGURANÇA: EXPORTAR BACKUP
-  // ===========================================================================
-  void _exportarBackup() async {
-    final prefs = await SharedPreferences.getInstance();
-    List<String> sessoes = prefs.getStringList('sessoes_estudo') ?? [];
-
-    if (sessoes.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Não há dados para exportar.', style: TextStyle(color: Colors.white)), backgroundColor: Color(0xFFE57373)),
-      );
-      return;
-    }
-
-    String jsonString = jsonEncode(sessoes);
-    String codigoSeguranca = base64Encode(utf8.encode(jsonString));
-
-    await Clipboard.setData(ClipboardData(text: codigoSeguranca));
-
-    if (mounted) {
-      showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1C),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
-            children: [
-              Icon(Icons.check_circle_outline_rounded, color: Color(0xFF81C784)),
-              SizedBox(width: 8),
-              Text('Backup Copiado!', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: const Text(
-            'O seu Código de Segurança foi copiado para a área de transferência do telemóvel.\n\n'
-            'Cole-o agora mesmo num Bloco de Notas, E-mail ou envie para si mesmo no WhatsApp para não o perder.',
-            style: TextStyle(color: Colors.grey),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Entendido', style: TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
-  // ===========================================================================
-  // SISTEMA DE SEGURANÇA: IMPORTAR BACKUP
-  // ===========================================================================
   void _abrirPainelImportarBackup() {
-    final TextEditingController codigoController = TextEditingController();
+    final codigoController = TextEditingController();
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1C),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
-          children: [
-            Icon(Icons.download_rounded, color: Color(0xFF4DA6FF)),
-            SizedBox(width: 8),
-            Text('Restaurar Dados', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Cole abaixo o Código de Segurança gerado anteriormente. Atenção: isto substituirá os dados atuais desta aplicação.',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: codigoController,
-              maxLines: 4,
-              style: const TextStyle(color: Colors.white, fontSize: 12),
-              decoration: InputDecoration(
-                hintText: 'Cole o código gigante aqui...',
-                hintStyle: TextStyle(color: Colors.grey.shade700),
-                filled: true,
-                fillColor: const Color(0xFF0F0F0F),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar', style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () async {
-              String codigoColado = codigoController.text.trim();
-              if (codigoColado.isEmpty) return;
-
-              try {
-                String jsonString = utf8.decode(base64Decode(codigoColado));
-                List<dynamic> dadosDecodificados = jsonDecode(jsonString);
-                List<String> sessoesParaSalvar = dadosDecodificados.map((e) => e.toString()).toList();
-
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setStringList('sessoes_estudo', sessoesParaSalvar);
-
-                if (mounted) {
-                  Navigator.pop(context);
-                  _atualizarDados(); 
-                  
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Dados restaurados com sucesso! 🚀', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                      backgroundColor: Color(0xFF81C784), 
-                      behavior: SnackBarBehavior.floating,
+      builder: (dialogContext) {
+        String? erroInline;
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Row(
+                children: [
+                  Icon(Icons.download_rounded, color: VanguardColors.primary),
+                  SizedBox(width: 8),
+                  Text(
+                    'Restaurar Dados',
+                    style: TextStyle(
+                      color: VanguardColors.textPrimary,
+                      fontWeight: FontWeight.bold,
                     ),
-                  );
-                }
-              } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Código inválido ou corrompido.', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                    backgroundColor: Color(0xFFE57373), 
-                    behavior: SnackBarBehavior.floating,
                   ),
-                );
-              }
-            },
-            child: const Text('Restaurar Backup', style: TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Cole o código de backup (Base64 V1/V2 ou JSON). Os dados serão validados antes de substituir o histórico atual.',
+                    style: TextStyle(
+                      color: VanguardColors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: codigoController,
+                    maxLines: 4,
+                    style: const TextStyle(
+                      color: VanguardColors.textPrimary,
+                      fontSize: 12,
+                    ),
+                    decoration: VanguardTheme.inputDecoration(
+                      label: 'Código de Backup',
+                      hint: 'Cole o código aqui...',
+                    ),
+                  ),
+                  if (erroInline != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      erroInline!,
+                      style: const TextStyle(
+                        color: VanguardColors.danger,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text(
+                    'Cancelar',
+                    style: TextStyle(color: VanguardColors.textSecondary),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    try {
+                      final payload = BackupService.decodificarEValidar(
+                        codigoController.text,
+                      );
+                      Navigator.pop(dialogContext);
+                      _confirmarRestauracaoBackup(payload);
+                    } on FormatException catch (e) {
+                      setDialogState(() {
+                        erroInline = e.message;
+                      });
+                    } catch (_) {
+                      setDialogState(() {
+                        erroInline = 'Código inválido ou corrompido.';
+                      });
+                    }
+                  },
+                  child: const Text(
+                    'Validar e Continuar',
+                    style: TextStyle(
+                      color: VanguardColors.primary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
     ).whenComplete(() {
       Future.delayed(const Duration(milliseconds: 300), () {
         codigoController.dispose();
@@ -291,244 +369,350 @@ class _TelaBaseState extends State<TelaBase> {
     });
   }
 
-  // ===========================================================================
-  // APAGAR TUDO
-  // ===========================================================================
-  void _confirmarExclusaoTotal() {
+  void _confirmarRestauracaoBackup(BackupPayload payload) {
+    final resumoMeta = payload.metaDiariaSegundos != null &&
+            payload.metaDiariaSegundos! > 0
+        ? ' • Meta diária: ${Formatadores.duracaoCurta(payload.metaDiariaSegundos!)}'
+        : '';
+
     showDialog(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1C),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
-              SizedBox(width: 8),
-              Text('Apagar tudo?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ],
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Confirmar Restauração',
+          style: TextStyle(
+            color: VanguardColors.textPrimary,
+            fontWeight: FontWeight.bold,
           ),
-          content: const Text(
-            'Tem a certeza de que deseja apagar TODOS os registos da aplicação? Esta ação é irreversível e irá zerar a sua Ofensiva e o seu Histórico.',
-            style: TextStyle(color: Colors.grey),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar', style: TextStyle(color: Colors.white)),
+        ),
+        content: Text(
+          'Backup válido (versão ${payload.schemaVersion}): '
+          '${Formatadores.plural(payload.sessoes.length, 'sessão', 'sessões')}$resumoMeta.\n\n'
+          'Isso substituirá seus registros atuais. Deseja continuar?',
+          style: const TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: VanguardColors.textSecondary),
             ),
-            TextButton(
-              onPressed: () async {
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.remove('sessoes_estudo'); 
-                
-                if (mounted) {
-                  Navigator.pop(dialogContext);
-                  _atualizarDados(); 
-                  
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Todos os dados foram apagados.', style: TextStyle(fontWeight: FontWeight.bold)),
-                      backgroundColor: Colors.redAccent,
-                      behavior: SnackBarBehavior.floating,
+          ),
+          TextButton(
+            onPressed: () async {
+              await estudosController.restaurarBackup(payload);
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Dados restaurados com sucesso!',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: VanguardColors.onSuccess,
                     ),
-                  );
-                }
-              },
-              child: const Text('Sim, Apagar Tudo', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                  ),
+                  backgroundColor: VanguardColors.success,
+                ),
+              );
+            },
+            child: const Text(
+              'Restaurar Agora',
+              style: TextStyle(
+                color: VanguardColors.primary,
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ],
-        );
-      },
+          ),
+        ],
+      ),
     );
   }
 
-  // ===========================================================================
-  // ADICIONAR MANUALMENTE (ABERTURA DO PAINEL)
-  // ===========================================================================
-  void _abrirPainelAdicionarManual() async {
-    final prefs = await SharedPreferences.getInstance();
-    List<String> dados = prefs.getStringList('sessoes_estudo') ?? [];
-    
-    Set<String> materiasUnicas = {}; 
-    Set<String> assuntosUnicos = {}; 
-    
-    for (var jsonStr in dados) {
-      var map = jsonDecode(jsonStr);
-      if (map['materia'] != null && map['materia'].toString().trim().isNotEmpty) {
-        materiasUnicas.add(map['materia'].toString().trim());
-      }
-      if (map['assunto'] != null && map['assunto'].toString().trim().isNotEmpty) {
-        assuntosUnicos.add(map['assunto'].toString().trim());
-      }
-    }
-    
-    List<String> listaMaterias = materiasUnicas.toList()..sort();
-    List<String> listaAssuntos = assuntosUnicos.toList()..sort();
+  void _confirmarExclusaoTotal() {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: VanguardColors.danger),
+            SizedBox(width: 8),
+            Text(
+              'Apagar tudo?',
+              style: TextStyle(
+                color: VanguardColors.textPrimary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Tem certeza de que deseja apagar TODOS os registros do aplicativo? Esta ação é irreversível e também encerrará o cronômetro e removerá sua meta diária.',
+          style: TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: VanguardColors.textPrimary),
+            ),
+          ),
+          TextButton(
+            onPressed: () async {
+              await estudosController.apagarTodosOsDados();
+              await CronometroBackgroundService.limparEEncerrar();
+              await CronometroBackgroundService.limparModoProva();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Todos os dados foram apagados.',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: VanguardColors.onDanger,
+                    ),
+                  ),
+                  backgroundColor: VanguardColors.danger,
+                ),
+              );
+            },
+            child: const Text(
+              'Sim, Apagar Tudo',
+              style: TextStyle(
+                color: VanguardColors.danger,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-    if (!mounted) return;
-
+  void _abrirPainelAdicionarManual() {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1C1C1C),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      builder: (BuildContext context) {
-        return PainelAdicionarManual(
-          listaMaterias: listaMaterias,
-          listaAssuntos: listaAssuntos,
-          aoSalvar: _atualizarDados,
-        );
-      },
+      backgroundColor: VanguardColors.surface1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => const PainelAdicionarManual(),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    String tituloAppBar;
-    if (_indiceAtual == 0) {
-      tituloAppBar = 'Foco';
-    } else if (_indiceAtual == 1) {
-      tituloAppBar = 'Histórico';
-    } else if (_indiceAtual == 2) {
-      tituloAppBar = 'Revisão'; 
-    } else {
-      tituloAppBar = 'Desempenho'; 
-    }
-
     return Scaffold(
       drawer: Drawer(
-        backgroundColor: const Color(0xFF1C1C1C),
-        child: Column(
-          children: [
-            DrawerHeader(
-              decoration: const BoxDecoration(
-                color: Color(0xFF2D2D2D),
-              ),
-              child: SizedBox(
-                width: double.infinity,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.end,
+        backgroundColor: VanguardColors.surface1,
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                child: Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF4DA6FF).withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
                       child: Image.asset(
                         'assets/icones/icone.png',
-                        width: 42,
-                        height: 42,
-                        fit: BoxFit.contain,
+                        width: 40,
+                        height: 40,
+                        fit: BoxFit.cover,
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Vanguard',
-                      style: TextStyle(
-                        color: Colors.white, 
-                        fontSize: 24, 
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.2,
-                      ),
+                    const SizedBox(width: 12),
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Vanguard',
+                          style: TextStyle(
+                            color: VanguardColors.textPrimary,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                        Text(
+                          'Gestor Tático de Estudos',
+                          style: TextStyle(
+                            color: VanguardColors.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-
-            // ==================================================
-            // NOVO BOTÃO DA META DIÁRIA COLOCADO AQUI:
-            // ==================================================
-            ListTile(
-              leading: const Icon(Icons.track_changes_rounded, color: Color(0xFF4DA6FF)),
-              title: const Text('Definir Meta Diária', style: TextStyle(color: Colors.white, fontSize: 16)),
-              subtitle: const Text('Ativar radar de progresso', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(context); 
-                _abrirConfiguracaoMeta();
-              },
-            ),
-
-            ListTile(
-              leading: const Icon(Icons.add_task_rounded, color: Colors.white),
-              title: const Text('Adicionar registo manual', style: TextStyle(color: Colors.white, fontSize: 16)),
-              subtitle: const Text('Inserir sessão passada', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(context); 
-                _abrirPainelAdicionarManual();
-              },
-            ),
-            
-            ListTile(
-              leading: const Icon(Icons.flag_rounded, color: Color(0xFFE57373)), 
-              title: const Text('Modo Prova', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-              subtitle: const Text('Simulador sem pausas', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(context); 
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const TelaModoProva()),
-                ).then((_) => _atualizarDados()); 
-              },
-            ),
-            
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-              child: Divider(color: Color(0xFF2D2D2D)),
-            ),
-            
-            ListTile(
-              leading: const Icon(Icons.file_upload_outlined, color: Colors.white),
-              title: const Text('Exportar Backup', style: TextStyle(color: Colors.white, fontSize: 16)),
-              subtitle: const Text('Guardar dados noutro local', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(context);
-                _exportarBackup();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.file_download_outlined, color: Colors.white),
-              title: const Text('Importar Backup', style: TextStyle(color: Colors.white, fontSize: 16)),
-              subtitle: const Text('Restaurar código guardado', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              onTap: () {
-                Navigator.pop(context);
-                _abrirPainelImportarBackup();
-              },
-            ),
-
-            const Spacer(),
-            const Divider(color: Color(0xFF2D2D2D)),
-            
-            ListTile(
-              leading: const Icon(Icons.delete_forever_rounded, color: Colors.redAccent),
-              title: const Text('Apagar todos os dados', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-              onTap: () {
-                Navigator.pop(context);
-                _confirmarExclusaoTotal();
-              },
-            ),
-            const SizedBox(height: 24),
-          ],
+              const Divider(color: VanguardColors.borderSubtle),
+              ListTile(
+                leading: const Icon(
+                  Icons.track_changes_rounded,
+                  color: VanguardColors.primary,
+                ),
+                title: const Text(
+                  'Definir Meta Diária',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Alvo de horas por dia',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _abrirConfiguracaoMeta();
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.add_task_rounded,
+                  color: VanguardColors.textPrimary,
+                ),
+                title: const Text(
+                  'Adicionar registro manual',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Inserir sessão passada',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _abrirPainelAdicionarManual();
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.flag_rounded,
+                  color: VanguardColors.primary,
+                ),
+                title: const Text(
+                  'Modo Prova',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Simulador sem pausas',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const TelaModoProva()),
+                  );
+                },
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                child: Divider(color: VanguardColors.borderSubtle),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.file_upload_outlined,
+                  color: VanguardColors.textPrimary,
+                ),
+                title: const Text(
+                  'Exportar Backup',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Copiar código seguro (V2)',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _exportarBackup();
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.file_download_outlined,
+                  color: VanguardColors.textPrimary,
+                ),
+                title: const Text(
+                  'Importar Backup',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 15,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Restaurar código salvo',
+                  style: TextStyle(
+                    color: VanguardColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _abrirPainelImportarBackup();
+                },
+              ),
+              const Spacer(),
+              const Divider(color: VanguardColors.borderSubtle),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_forever_rounded,
+                  color: VanguardColors.danger,
+                ),
+                title: const Text(
+                  'Apagar todos os dados',
+                  style: TextStyle(
+                    color: VanguardColors.danger,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  _confirmarExclusaoTotal();
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white), 
-        title: Text(
-          tituloAppBar,
-          style: const TextStyle(
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1.2,
-            color: Colors.white,
-            fontSize: 20,
+        title: Text(_titulosAbas[_indiceAtual]),
+        actions: [
+          IconButton(
+            tooltip: 'Adicionar sessão manual',
+            onPressed: _abrirPainelAdicionarManual,
+            icon: const Icon(Icons.add_rounded),
           ),
-        ),
-        centerTitle: true,
+        ],
       ),
       body: PageView(
         controller: _pageController,
@@ -538,49 +722,58 @@ class _TelaBaseState extends State<TelaBase> {
             _indiceAtual = index;
           });
         },
-        children: const [
-          TelaCronometro(),
-          TelaHistorico(),
-          TelaRevisoes(),
-          TelaDesempenho(),
+        children: [
+          TelaCronometro(aoEditarMeta: _abrirConfiguracaoMeta),
+          TelaHistorico(aoAdicionarManual: _abrirPainelAdicionarManual),
+          const TelaRevisoes(),
+          const TelaDesempenho(),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: const Color(0xFF1C1C1C),
-        currentIndex: _indiceAtual,
-        selectedItemColor: const Color(0xFF4DA6FF),
-        unselectedItemColor: Colors.grey.shade600,
-        showSelectedLabels: true,
-        showUnselectedLabels: false,
-        onTap: (index) {
-          setState(() {
-            _indiceAtual = index;
-          });
-          _pageController.animateToPage(
-            index,
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeInOut,
-          );
-        },
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.timer_rounded),
-            label: 'Cronómetro',
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: VanguardColors.borderSubtle, width: 1),
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.calendar_month_rounded),
-            label: 'Histórico',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.fact_check_rounded), 
-            label: 'Revisões',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.query_stats_rounded),
-            label: 'Desempenho',
-          ),
-        ],
+        ),
+        child: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          backgroundColor: VanguardColors.surface1,
+          currentIndex: _indiceAtual,
+          selectedItemColor: VanguardColors.primary,
+          unselectedItemColor: VanguardColors.textMuted,
+          showSelectedLabels: true,
+          showUnselectedLabels: true,
+          selectedFontSize: 12,
+          unselectedFontSize: 11,
+          onTap: (index) {
+            setState(() {
+              _indiceAtual = index;
+            });
+            _pageController.animateToPage(
+              index,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOut,
+            );
+          },
+          items: const [
+            BottomNavigationBarItem(
+              icon: Icon(Icons.timer_rounded),
+              label: 'Cronômetro',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.calendar_month_rounded),
+              label: 'Histórico',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.fact_check_rounded),
+              label: 'Revisões',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.query_stats_rounded),
+              label: 'Desempenho',
+            ),
+          ],
+        ),
       ),
     );
   }

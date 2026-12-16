@@ -1,12 +1,15 @@
 // lib/telas/tela_modo_prova.dart
 import 'dart:async';
-import 'dart:convert';
-import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vibration/vibration.dart'; // Mantém o motor de vibração nativo
+import 'package:vibration/vibration.dart';
+import '../core/theme/vanguard_theme.dart';
+import '../core/utils/formatadores.dart';
 import '../modelos/sessao_estudo.dart';
+import '../presentation/widgets/campo_autocomplete.dart';
+import '../servicos/cronometro_background_service.dart';
+import '../state/estudos_controller.dart';
 
 class TelaModoProva extends StatefulWidget {
   const TelaModoProva({super.key});
@@ -15,528 +18,281 @@ class TelaModoProva extends StatefulWidget {
   State<TelaModoProva> createState() => _TelaModoProvaState();
 }
 
-class _TelaModoProvaState extends State<TelaModoProva> {
-  // Configuração
+class _TelaModoProvaState extends State<TelaModoProva>
+    with WidgetsBindingObserver {
   int _horasSelecionadas = 4;
   int _minutosSelecionados = 30;
-  
-  // Execução
+
   bool _emProva = false;
   DateTime? _horaFimAlvo;
   int _tempoTotalSegundos = 0;
-  int _tempoRestanteSegundos = 0;
   Timer? _timer;
 
-  void _iniciarProva() {
-    setState(() {
-      _tempoTotalSegundos = (_horasSelecionadas * 3600) + (_minutosSelecionados * 60);
-      _tempoRestanteSegundos = _tempoTotalSegundos;
-      _horaFimAlvo = DateTime.now().add(Duration(seconds: _tempoTotalSegundos));
-      _emProva = true;
-    });
+  final ValueNotifier<int> _tempoRestante = ValueNotifier<int>(0);
 
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_horaFimAlvo != null) {
-        final agora = DateTime.now();
-        final diferenca = _horaFimAlvo!.difference(agora).inSeconds;
-
-        if (diferenca <= 0) {
-          _finalizarTempo(tempoEsgotado: true);
-        } else {
-          setState(() {
-            _tempoRestanteSegundos = diferenca;
-          });
-        }
-      }
-    });
-  }
-
-  void _finalizarTempo({required bool tempoEsgotado}) async {
-    _timer?.cancel();
-    
-    if (tempoEsgotado) {
-      setState(() { _tempoRestanteSegundos = 0; });
-      
-      bool? temVibrador = await Vibration.hasVibrator();
-      if (temVibrador == true) {
-        Vibration.vibrate(pattern: [0, 1000, 500, 1000, 500, 1000]); 
-      }
-    }
-
-    // --- CARREGAR HISTÓRICO ANTES DE ABRIR O PAINEL AUTOMÁTICO ---
-    final prefs = await SharedPreferences.getInstance();
-    List<String> dados = prefs.getStringList('sessoes_estudo') ?? [];
-    
-    Set<String> materiasUnicas = {}; 
-    Set<String> assuntosUnicos = {}; 
-    
-    for (var jsonStr in dados) {
-      var map = jsonDecode(jsonStr);
-      if (map['materia'] != null && map['materia'].toString().trim().isNotEmpty) {
-        materiasUnicas.add(map['materia'].toString().trim());
-      }
-      if (map['assunto'] != null && map['assunto'].toString().trim().isNotEmpty) {
-        assuntosUnicos.add(map['assunto'].toString().trim());
-      }
-    }
-    
-    List<String> listaMaterias = materiasUnicas.toList()..sort();
-    List<String> listaAssuntos = assuntosUnicos.toList()..sort();
-
-    if (mounted) {
-      _abrirPainelPosProva(listaMaterias, listaAssuntos);
-    }
-  }
-
-  void _confirmarEntregaAntecipada() {
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1C),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
-            children: [
-              Icon(Icons.flag_rounded, color: Color(0xFF4DA6FF)),
-              SizedBox(width: 8),
-              Text('Entregar Prova?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: const Text(
-            'Tem a certeza que deseja finalizar o simulado agora? O tempo utilizado será registado.',
-            style: TextStyle(color: Colors.grey),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Continuar Prova', style: TextStyle(color: Colors.white)),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _finalizarTempo(tempoEsgotado: false);
-              },
-              child: const Text('Sim, Entregar', style: TextStyle(color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _abrirPainelPosProva(List<String> listaMaterias, List<String> listaAssuntos) {
-    final formKey = GlobalKey<FormState>();
-    final materiaController = TextEditingController();
-    final assuntoController = TextEditingController();
-    final totalQuestoesController = TextEditingController();
-    final acertosController = TextEditingController();
-    final obsController = TextEditingController();
-    
-    int tempoUsado = _tempoTotalSegundos - _tempoRestanteSegundos;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: false, 
-      enableDrag: false, 
-      backgroundColor: const Color(0xFF1C1C1C),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (BuildContext context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
-            left: 24,
-            right: 24,
-            top: 32, 
-          ),
-          child: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Simulado Concluído! 🏆',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Tempo utilizado: ${_formatarTempo(tempoUsado)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 16, color: Color(0xFF4DA6FF), fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 32),
-
-                  Autocomplete<String>(
-                    optionsBuilder: (TextEditingValue textEditingValue) {
-                      if (textEditingValue.text.isEmpty) return const Iterable<String>.empty();
-                      return listaMaterias.where((String option) {
-                        return option.toLowerCase().contains(textEditingValue.text.toLowerCase());
-                      });
-                    },
-                    onSelected: (String selection) {
-                      materiaController.text = selection; 
-                    },
-                    fieldViewBuilder: (BuildContext context, TextEditingController fieldController, FocusNode fieldFocusNode, VoidCallback onFieldSubmitted) {
-                      fieldController.addListener(() {
-                        materiaController.text = fieldController.text;
-                      });
-
-                      return TextFormField(
-                        controller: fieldController,
-                        focusNode: fieldFocusNode,
-                        validator: (value) => (value == null || value.trim().isEmpty) ? 'Obrigatório' : null,
-                        decoration: InputDecoration(
-                          labelText: 'Qual foi o Simulado? (Ex: EsPCEx, ENEM)*',
-                          labelStyle: TextStyle(color: Colors.grey.shade500),
-                          filled: true,
-                          fillColor: const Color(0xFF0F0F0F),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                          errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1)),
-                        ),
-                        style: const TextStyle(color: Colors.white),
-                      );
-                    },
-                    optionsViewBuilder: (BuildContext context, AutocompleteOnSelected<String> onSelected, Iterable<String> options) {
-                      return Align(
-                        alignment: Alignment.topLeft,
-                        child: Material(
-                          color: Colors.transparent,
-                          child: Container(
-                            width: MediaQuery.of(context).size.width - 48, 
-                            margin: const EdgeInsets.only(top: 8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2D2D2D),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade800),
-                            ),
-                            child: ListView.builder(
-                              padding: EdgeInsets.zero,
-                              shrinkWrap: true,
-                              itemCount: options.length,
-                              itemBuilder: (BuildContext context, int index) {
-                                final String option = options.elementAt(index);
-                                return InkWell(
-                                  onTap: () => onSelected(option),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
-                                    child: Text(option, style: const TextStyle(color: Colors.white, fontSize: 15)),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  Autocomplete<String>(
-                    optionsBuilder: (TextEditingValue textEditingValue) {
-                      if (textEditingValue.text.isEmpty) return const Iterable<String>.empty();
-                      return listaAssuntos.where((String option) {
-                        return option.toLowerCase().contains(textEditingValue.text.toLowerCase());
-                      });
-                    },
-                    onSelected: (String selection) {
-                      assuntoController.text = selection; 
-                    },
-                    fieldViewBuilder: (BuildContext context, TextEditingController fieldController, FocusNode fieldFocusNode, VoidCallback onFieldSubmitted) {
-                      fieldController.addListener(() {
-                        assuntoController.text = fieldController.text;
-                      });
-
-                      return TextFormField(
-                        controller: fieldController,
-                        focusNode: fieldFocusNode,
-                        decoration: InputDecoration(
-                          labelText: 'Assunto (Opcional)',
-                          hintText: 'Ex: Geometria Analítica',
-                          hintStyle: TextStyle(color: Colors.grey.shade700),
-                          labelStyle: TextStyle(color: Colors.grey.shade500),
-                          filled: true,
-                          fillColor: const Color(0xFF0F0F0F),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                        ),
-                        style: const TextStyle(color: Colors.white),
-                      );
-                    },
-                    optionsViewBuilder: (BuildContext context, AutocompleteOnSelected<String> onSelected, Iterable<String> options) {
-                      return Align(
-                        alignment: Alignment.topLeft,
-                        child: Material(
-                          color: Colors.transparent,
-                          child: Container(
-                            width: MediaQuery.of(context).size.width - 48, 
-                            margin: const EdgeInsets.only(top: 8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2D2D2D),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade800),
-                            ),
-                            child: ListView.builder(
-                              padding: EdgeInsets.zero,
-                              shrinkWrap: true,
-                              itemCount: options.length,
-                              itemBuilder: (BuildContext context, int index) {
-                                final String option = options.elementAt(index);
-                                return InkWell(
-                                  onTap: () => onSelected(option),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
-                                    child: Text(option, style: const TextStyle(color: Colors.white, fontSize: 15)),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: totalQuestoesController,
-                          keyboardType: TextInputType.number,
-                          validator: (value) {
-                            if (value == null || value.isEmpty) return 'Obrigatório';
-                            int? val = int.tryParse(value);
-                            if (val == null || val <= 0) return 'Deve ser > 0'; // CODE REVIEW: Trava contra zero/negativo
-                            return null;
-                          },
-                          decoration: InputDecoration(
-                            labelText: 'Total Questões *', 
-                            filled: true, 
-                            fillColor: const Color(0xFF0F0F0F), 
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1)),
-                          ),
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: TextFormField(
-                          controller: acertosController,
-                          keyboardType: TextInputType.number,
-                          validator: (value) {
-                            if (value == null || value.isEmpty) return 'Obrigatório';
-                            int? acertos = int.tryParse(value);
-                            int? total = int.tryParse(totalQuestoesController.text);
-                            if (acertos == null || acertos < 0) return 'Inválido'; // CODE REVIEW: Trava contra negativos
-                            if (total != null && acertos > total) return 'Acertos > Total';
-                            return null;
-                          },
-                          decoration: InputDecoration(
-                            labelText: 'Acertos *', 
-                            filled: true, 
-                            fillColor: const Color(0xFF0F0F0F), 
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                            errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1)),
-                          ),
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  
-                  TextFormField(
-                    controller: obsController,
-                    maxLines: 3,
-                    decoration: InputDecoration(labelText: 'Observações / O que errou mais?', filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  const SizedBox(height: 32),
-
-                  ElevatedButton(
-                    onPressed: () async {
-                      if (formKey.currentState!.validate()) {
-                        final novaSessao = SessaoEstudo(
-                          materia: materiaController.text,
-                          assunto: assuntoController.text,
-                          tipoEstudo: 'Simulado', 
-                          observacoes: obsController.text,
-                          duracaoSegundos: tempoUsado,
-                          data: DateTime.now(),
-                          totalQuestoes: int.tryParse(totalQuestoesController.text),
-                          acertos: int.tryParse(acertosController.text),
-                        );
-
-                        final prefs = await SharedPreferences.getInstance();
-                        List<String> sessoesSalvas = prefs.getStringList('sessoes_estudo') ?? [];
-                        sessoesSalvas.add(jsonEncode(novaSessao.toJson()));
-                        await prefs.setStringList('sessoes_estudo', sessoesSalvas);
-
-                        if (context.mounted) {
-                          Navigator.pop(context); 
-                          Navigator.pop(context); 
-                        }
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 18),
-                      backgroundColor: const Color(0xFF81C784),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    child: const Text('Guardar Resultado', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  ),
-                  const SizedBox(height: 16),
-                  TextButton(
-                    onPressed: () {
-                      Navigator.pop(context); 
-                      Navigator.pop(context); 
-                    },
-                    child: const Text('Descartar Registo', style: TextStyle(color: Colors.redAccent)),
-                  ),
-                  const SizedBox(height: 24),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    ).whenComplete(() {
-      // CODE REVIEW: Limpeza de memória ativada!
-      materiaController.dispose();
-      assuntoController.dispose();
-      totalQuestoesController.dispose();
-      acertosController.dispose();
-      obsController.dispose();
-    });
-  }
-
-  String _formatarTempo(int segundosTotais) {
-    int horas = segundosTotais ~/ 3600;
-    int minutes = (segundosTotais % 3600) ~/ 60;
-    int segundos = segundosTotais % 60;
-    
-    if (horas > 0) {
-      return '${horas.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${segundos.toString().padLeft(2, '0')}';
-    }
-    return '${minutes.toString().padLeft(2, '0')}:${segundos.toString().padLeft(2, '0')}';
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restaurarProvaEmAndamento();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _tempoRestante.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F0F0F),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        title: const Text('Modo Prova', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: _emProva ? _construirTelaGuerra() : _construirTelaConfiguracao(),
-      ),
-    );
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _emProva && _horaFimAlvo != null) {
+      final diff = _horaFimAlvo!.difference(DateTime.now()).inSeconds;
+      if (diff <= 0) {
+        _finalizarTempo(tempoEsgotado: true);
+      } else {
+        _tempoRestante.value = diff;
+      }
+    }
   }
 
-  Widget _construirTelaConfiguracao() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32.0),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Icon(Icons.timer_rounded, size: 80, color: Color(0xFF4DA6FF)),
-          const SizedBox(height: 24),
-          const Text(
-            'Preparar Simulado',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white),
+  Future<void> _restaurarProvaEmAndamento() async {
+    final salvo = await CronometroBackgroundService.carregarModoProva();
+    if (salvo == null || !mounted) return;
+    final diff = salvo.horaFimAlvo.difference(DateTime.now()).inSeconds;
+    setState(() {
+      _tempoTotalSegundos = salvo.tempoTotalSegundos;
+      _horaFimAlvo = salvo.horaFimAlvo;
+      _emProva = true;
+    });
+    if (diff <= 0) {
+      _tempoRestante.value = 0;
+      _finalizarTempo(tempoEsgotado: true);
+    } else {
+      _tempoRestante.value = diff;
+      _iniciarTicker();
+    }
+  }
+
+  void _iniciarTicker() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_horaFimAlvo == null) return;
+      final diff = _horaFimAlvo!.difference(DateTime.now()).inSeconds;
+      if (diff <= 0) {
+        _finalizarTempo(tempoEsgotado: true);
+      } else {
+        _tempoRestante.value = diff;
+      }
+    });
+  }
+
+  Future<void> _iniciarProva() async {
+    final total = (_horasSelecionadas * 3600) + (_minutosSelecionados * 60);
+    if (total <= 0) return;
+
+    final fim = DateTime.now().add(Duration(seconds: total));
+    _tempoRestante.value = total;
+    setState(() {
+      _tempoTotalSegundos = total;
+      _horaFimAlvo = fim;
+      _emProva = true;
+    });
+    await CronometroBackgroundService.salvarModoProva(
+      horaFimAlvo: fim,
+      tempoTotalSegundos: total,
+    );
+    _iniciarTicker();
+  }
+
+  Future<void> _finalizarTempo({required bool tempoEsgotado}) async {
+    _timer?.cancel();
+    final restante = tempoEsgotado ? 0 : _tempoRestante.value;
+    _tempoRestante.value = restante;
+    final tempoUsado = (_tempoTotalSegundos - restante).clamp(0, _tempoTotalSegundos);
+
+    await CronometroBackgroundService.limparModoProva();
+
+    if (tempoEsgotado && !kIsWeb) {
+      try {
+        final temVibrador = await Vibration.hasVibrator();
+        if (temVibrador == true) {
+          Vibration.vibrate(pattern: [0, 800, 400, 800, 400, 800]);
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
+    setState(() => _emProva = false);
+
+    final salvoOuDescartado = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: VanguardColors.surface1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _PainelPosProva(
+        tempoUsadoSegundos: tempoUsado,
+        tempoEsgotado: tempoEsgotado,
+      ),
+    );
+
+    if (salvoOuDescartado == true && mounted) {
+      Navigator.pop(context);
+    }
+  }
+
+  Future<void> _confirmarEntregaAntecipada() async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Entregar Prova?',
+          style: TextStyle(
+            color: VanguardColors.textPrimary,
+            fontWeight: FontWeight.bold,
           ),
-          const SizedBox(height: 8),
-          const Text(
-            'Defina o tempo limite da prova. Não haverá botão de pausa.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Colors.grey),
-          ),
-          const SizedBox(height: 48),
-          
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _seletorDeTempo(
-                'Horas', 
-                _horasSelecionadas, 
-                12, 
-                (val) => setState(() => _horasSelecionadas = val)
-              ),
-              const SizedBox(width: 24),
-              const Text(':', style: TextStyle(fontSize: 40, color: Colors.grey, fontWeight: FontWeight.bold)),
-              const SizedBox(width: 24),
-              _seletorDeTempo(
-                'Minutos', 
-                _minutosSelecionados, 
-                59, 
-                (val) => setState(() => _minutosSelecionados = val)
-              ),
-            ],
-          ),
-          
-          const SizedBox(height: 64),
-          ElevatedButton(
-            onPressed: (_horasSelecionadas == 0 && _minutosSelecionados == 0) ? null : _iniciarProva,
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              backgroundColor: const Color(0xFF4DA6FF),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 8,
+        ),
+        content: const Text(
+          'Tem certeza de que deseja finalizar o simulado agora? O tempo utilizado será registrado.',
+          style: TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'Continuar Prova',
+              style: TextStyle(color: VanguardColors.textPrimary),
             ),
-            child: const Text('INICIAR GUERRA', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Entregar Agora',
+              style: TextStyle(
+                color: VanguardColors.primary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
     );
+    if (confirmar == true) {
+      await _finalizarTempo(tempoEsgotado: false);
+    }
   }
 
-  Widget _seletorDeTempo(String label, int valorAtual, int max, Function(int) aoMudar) {
+  Future<void> _confirmarSaidaDuranteProva() async {
+    final sair = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Sair do Modo Prova?',
+          style: TextStyle(
+            color: VanguardColors.textPrimary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: const Text(
+          'O simulado está em andamento. Se sair agora, a contagem será cancelada sem salvar.',
+          style: TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'Permanecer',
+              style: TextStyle(color: VanguardColors.textPrimary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Cancelar Prova',
+              style: TextStyle(
+                color: VanguardColors.danger,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (sair == true) {
+      _timer?.cancel();
+      await CronometroBackgroundService.limparModoProva();
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  Widget _presetChip(String label, int h, int m) {
+    final ativo = _horasSelecionadas == h && _minutosSelecionados == m;
+    return ChoiceChip(
+      label: Text(label),
+      selected: ativo,
+      selectedColor: VanguardColors.primary,
+      backgroundColor: VanguardColors.surface1,
+      side: BorderSide(
+        color: ativo ? VanguardColors.primary : VanguardColors.borderSubtle,
+      ),
+      labelStyle: TextStyle(
+        color: ativo ? VanguardColors.onPrimary : VanguardColors.textSecondary,
+        fontWeight: FontWeight.bold,
+      ),
+      onSelected: (_) {
+        setState(() {
+          _horasSelecionadas = h;
+          _minutosSelecionados = m;
+        });
+      },
+    );
+  }
+
+  Widget _seletorDeTempo(
+    String label,
+    int valorAtual,
+    int max,
+    ValueChanged<int> aoMudar,
+  ) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+        Text(
+          label,
+          style: const TextStyle(
+            color: VanguardColors.textMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         const SizedBox(height: 8),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1C1C1C),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade800),
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: VanguardTheme.cardDecoration(radius: 14),
           child: DropdownButton<int>(
             value: valorAtual,
-            dropdownColor: const Color(0xFF2D2D2D),
-            underline: const SizedBox(), 
-            icon: const Icon(Icons.arrow_drop_down, color: Colors.white),
-            style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold, fontFeatures: [FontFeature.tabularFigures()]),
-            items: List.generate(max + 1, (index) {
-              return DropdownMenuItem(
-                value: index,
-                child: Text(index.toString().padLeft(2, '0')),
-              );
-            }),
-            onChanged: (val) {
-              if (val != null) aoMudar(val);
+            dropdownColor: VanguardColors.surface2,
+            underline: const SizedBox.shrink(),
+            style: const TextStyle(
+              color: VanguardColors.textPrimary,
+              fontSize: 30,
+              fontWeight: FontWeight.w300,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            items: List.generate(
+              max + 1,
+              (i) => DropdownMenuItem<int>(
+                value: i,
+                child: Text(i.toString().padLeft(2, '0')),
+              ),
+            ),
+            onChanged: (v) {
+              if (v != null) aoMudar(v);
             },
           ),
         ),
@@ -544,67 +300,449 @@ class _TelaModoProvaState extends State<TelaModoProva> {
     );
   }
 
-  Widget _construirTelaGuerra() {
-    double progresso = _tempoTotalSegundos > 0 ? (_tempoRestanteSegundos / _tempoTotalSegundos) : 0;
-    
-    bool isCritico = _tempoRestanteSegundos <= 900 || progresso < 0.10;
-    Color corAnel = isCritico ? const Color(0xFFE57373) : const Color(0xFF4DA6FF);
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_emProva,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _emProva) {
+          _confirmarSaidaDuranteProva();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Modo Prova'),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () {
+              if (_emProva) {
+                _confirmarSaidaDuranteProva();
+              } else {
+                Navigator.pop(context);
+              }
+            },
+          ),
+        ),
+        body: SafeArea(
+          child: _emProva ? _construirTelaProvaAtiva() : _construirConfiguracao(),
+        ),
+      ),
+    );
+  }
 
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Spacer(),
-        Center(
-          child: Stack(
-            alignment: Alignment.center,
+  Widget _construirConfiguracao() {
+    final podeIniciar = (_horasSelecionadas * 60 + _minutosSelecionados) > 0;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Spacer(),
+          const Icon(
+            Icons.flag_rounded,
+            color: VanguardColors.primary,
+            size: 52,
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Simulador Sem Pausas',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: VanguardColors.textPrimary,
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Defina a duração oficial do seu simulado. A contagem continua precisa mesmo em segundo plano.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: VanguardColors.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              SizedBox(
-                width: 280,
-                height: 280,
-                child: CircularProgressIndicator(
-                  value: progresso,
-                  strokeWidth: 16, 
-                  backgroundColor: const Color(0xFF1C1C1C),
-                  valueColor: AlwaysStoppedAnimation<Color>(corAnel),
-                  strokeCap: StrokeCap.round, 
+              _presetChip('2h', 2, 0),
+              _presetChip('3h', 3, 0),
+              _presetChip('4h30', 4, 30),
+              _presetChip('5h', 5, 0),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _seletorDeTempo(
+                'Horas',
+                _horasSelecionadas,
+                12,
+                (v) => setState(() => _horasSelecionadas = v),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 22, 16, 0),
+                child: Text(
+                  ':',
+                  style: TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 32,
+                    fontWeight: FontWeight.w300,
+                  ),
                 ),
               ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('TEMPO RESTANTE', style: TextStyle(color: Colors.grey, fontSize: 12, letterSpacing: 2)),
-                  const SizedBox(height: 8),
-                  Text(
-                    _formatarTempo(_tempoRestanteSegundos),
-                    style: TextStyle(
-                      fontSize: 48,
-                      fontWeight: FontWeight.w200,
-                      color: isCritico ? const Color(0xFFE57373) : Colors.white,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+              _seletorDeTempo(
+                'Minutos',
+                _minutosSelecionados,
+                59,
+                (v) => setState(() => _minutosSelecionados = v),
               ),
             ],
           ),
-        ),
-        const Spacer(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 32.0),
-          child: TextButton.icon(
+          const Spacer(),
+          ElevatedButton.icon(
+            onPressed: podeIniciar ? _iniciarProva : null,
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: const Text('Iniciar Simulado'),
+            style: VanguardTheme.primaryButtonStyle(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirTelaProvaAtiva() {
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Spacer(),
+          Center(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _tempoRestante,
+              builder: (_, restante, _) {
+                final progresso = _tempoTotalSegundos > 0
+                    ? (restante / _tempoTotalSegundos).clamp(0.0, 1.0)
+                    : 0.0;
+                final critico = restante <= 900 || progresso < 0.10;
+                final corAnel =
+                    critico ? VanguardColors.danger : VanguardColors.primary;
+
+                return SizedBox(
+                  width: 260,
+                  height: 260,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox(
+                        width: 260,
+                        height: 260,
+                        child: CircularProgressIndicator(
+                          value: progresso,
+                          strokeWidth: 8,
+                          backgroundColor: VanguardColors.surface1,
+                          valueColor: AlwaysStoppedAnimation(corAnel),
+                        ),
+                      ),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            critico ? 'RETA FINAL' : 'EM PROVA',
+                            style: TextStyle(
+                              color: corAnel,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            Formatadores.relogio(restante),
+                            style: const TextStyle(
+                              color: VanguardColors.textPrimary,
+                              fontSize: 42,
+                              fontWeight: FontWeight.w300,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const Spacer(),
+          ElevatedButton.icon(
             onPressed: _confirmarEntregaAntecipada,
-            icon: const Icon(Icons.check_circle_outline_rounded),
-            label: const Text('Entregar Prova', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              foregroundColor: const Color(0xFF81C784), 
-              backgroundColor: const Color(0xFF81C784).withValues(alpha: 0.1),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              minimumSize: const Size(double.infinity, 0), 
+            icon: const Icon(Icons.assignment_turned_in_rounded),
+            label: const Text('Entregar Prova'),
+            style: VanguardTheme.primaryButtonStyle(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PainelPosProva extends StatefulWidget {
+  final int tempoUsadoSegundos;
+  final bool tempoEsgotado;
+
+  const _PainelPosProva({
+    required this.tempoUsadoSegundos,
+    required this.tempoEsgotado,
+  });
+
+  @override
+  State<_PainelPosProva> createState() => _PainelPosProvaState();
+}
+
+class _PainelPosProvaState extends State<_PainelPosProva> {
+  final _formKey = GlobalKey<FormState>();
+  final _materiaController = TextEditingController();
+  final _assuntoController = TextEditingController();
+  final _totalQuestoesController = TextEditingController();
+  final _acertosController = TextEditingController();
+  final _obsController = TextEditingController();
+
+  @override
+  void dispose() {
+    _materiaController.dispose();
+    _assuntoController.dispose();
+    _totalQuestoesController.dispose();
+    _acertosController.dispose();
+    _obsController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvarResultado() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    final totalQ = int.tryParse(_totalQuestoesController.text.trim());
+    final acertosQ = int.tryParse(_acertosController.text.trim());
+
+    final novaSessao = SessaoEstudo(
+      materia: _materiaController.text,
+      assunto: _assuntoController.text,
+      tipoEstudo: 'Simulado',
+      observacoes: _obsController.text,
+      duracaoSegundos: widget.tempoUsadoSegundos,
+      data: DateTime.now(),
+      totalQuestoes: totalQ,
+      acertos: totalQ != null ? acertosQ : null,
+    );
+
+    await estudosController.adicionarSessao(novaSessao);
+    if (!mounted) return;
+    Navigator.pop(context, true);
+  }
+
+  Future<void> _confirmarDescarte() async {
+    final descartar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Descartar Simulado?',
+          style: TextStyle(
+            color: VanguardColors.textPrimary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: const Text(
+          'Tem certeza de que deseja descartar este simulado sem salvar no histórico?',
+          style: TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'Voltar',
+              style: TextStyle(color: VanguardColors.textPrimary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Sim, descartar',
+              style: TextStyle(
+                color: VanguardColors.danger,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (descartar == true && mounted) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom,
+          left: 24,
+          right: 24,
+          top: 12,
+        ),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                VanguardTheme.sheetDragHandle(),
+                Text(
+                  widget.tempoEsgotado
+                      ? 'Tempo Esgotado!'
+                      : 'Simulado Finalizado',
+                  style: const TextStyle(
+                    color: VanguardColors.textPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Tempo utilizado: ${Formatadores.relogio(widget.tempoUsadoSegundos)}',
+                  style: const TextStyle(
+                    color: VanguardColors.primary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                CampoAutocomplete(
+                  controller: _materiaController,
+                  opcoes: estudosController.materiasUnicas,
+                  label: 'Banca / Simulado *',
+                  hint: 'Ex: ENEM, EsPCEx, Simulado Geral',
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Obrigatório' : null,
+                ),
+                const SizedBox(height: 14),
+
+                CampoAutocomplete(
+                  controller: _assuntoController,
+                  opcoes: estudosController.assuntosUnicos,
+                  label: 'Caderno / Área (Opcional)',
+                  hint: 'Ex: Prova 2025 - Dia 1',
+                ),
+                const SizedBox(height: 14),
+
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _totalQuestoesController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(4),
+                        ],
+                        validator: (v) {
+                          if (v == null || v.isEmpty) {
+                            if (_acertosController.text.isNotEmpty) {
+                              return 'Informe o total';
+                            }
+                            return null;
+                          }
+                          final val = int.tryParse(v);
+                          if (val == null || val <= 0) return 'Deve ser > 0';
+                          return null;
+                        },
+                        decoration: VanguardTheme.inputDecoration(
+                          label: 'Questões (Opcional)',
+                        ),
+                        style:
+                            const TextStyle(color: VanguardColors.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _acertosController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(4),
+                        ],
+                        validator: (v) {
+                          final total =
+                              int.tryParse(_totalQuestoesController.text);
+                          if (v == null || v.isEmpty) {
+                            if (total != null && total > 0) {
+                              return 'Informe acertos';
+                            }
+                            return null;
+                          }
+                          final ac = int.tryParse(v);
+                          if (ac == null || ac < 0) return 'Inválido';
+                          if (total != null && ac > total) {
+                            return 'Maior que total';
+                          }
+                          return null;
+                        },
+                        decoration: VanguardTheme.inputDecoration(
+                          label: 'Acertos (Opcional)',
+                        ),
+                        style:
+                            const TextStyle(color: VanguardColors.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                TextFormField(
+                  controller: _obsController,
+                  maxLines: 3,
+                  decoration: VanguardTheme.inputDecoration(
+                    label: 'Observações (Opcional)',
+                  ),
+                  style: const TextStyle(color: VanguardColors.textPrimary),
+                ),
+                const SizedBox(height: 22),
+
+                ElevatedButton(
+                  onPressed: _salvarResultado,
+                  style: VanguardTheme.primaryButtonStyle(
+                    backgroundColor: VanguardColors.success,
+                  ),
+                  child: const Text('Salvar Resultado'),
+                ),
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: _confirmarDescarte,
+                  child: const Text(
+                    'Descartar Registro',
+                    style: TextStyle(
+                      color: VanguardColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+              ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

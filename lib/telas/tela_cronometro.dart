@@ -1,153 +1,120 @@
 // lib/telas/tela_cronometro.dart
 import 'dart:async';
-import 'dart:convert';
-import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import '../core/theme/vanguard_theme.dart';
+import '../core/utils/formatadores.dart';
 import '../modelos/sessao_estudo.dart';
+import '../presentation/widgets/campo_autocomplete.dart';
 import '../servicos/cronometro_background_service.dart';
+import '../state/estudos_controller.dart';
 
 class TelaCronometro extends StatefulWidget {
-  const TelaCronometro({super.key});
+  final VoidCallback aoEditarMeta;
+
+  const TelaCronometro({super.key, required this.aoEditarMeta});
 
   @override
   State<TelaCronometro> createState() => _TelaCronometroState();
 }
 
-class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
-  
+class _TelaCronometroState extends State<TelaCronometro>
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
-  bool get wantKeepAlive => true; 
+  bool get wantKeepAlive => true;
 
   Timer? _timer;
-  
-  int _segundosAcumulados = 0; 
-  int _segundosExibicao = 0;   
-  DateTime? _horaUltimoPlay;   
-  
+  int _segundosAcumulados = 0;
+  DateTime? _horaUltimoPlay;
   bool _estaRodando = false;
+  bool _sessaoIniciada = false;
 
-  // --- VARIÁVEIS DA META DIÁRIA ---
-  int _tempoEstudadoHoje = 0;
-  int _metaDiariaSegundos = 0;
-
-  final TextEditingController _materiaController = TextEditingController();
-  final TextEditingController _assuntoController = TextEditingController();
-  final TextEditingController _observacoesController = TextEditingController();
-  final TextEditingController _totalQuestoesController = TextEditingController();
-  final TextEditingController _acertosController = TextEditingController();
-
-  String? _tipoSelecionado; 
-
-  final List<String> _tiposDeEstudo = [
-    'Teoria',
-    'Questões',
-    'Teoria e Questões',
-    'Prática de Redação',
-    'Simulado'
-  ];
+  /// Isola os ticks de 1 segundo para evitar reconstruir a tela inteira.
+  final ValueNotifier<int> _segundosExibicao = ValueNotifier<int>(0);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _carregarRadarDiario();
-    _restaurarEstadoCronometro();
-    notificadorVanguard.addListener(_carregarRadarDiario); 
+    if (!kIsWeb) {
+      FlutterForegroundTask.addTaskDataCallback(_aoReceberDadosNotificacao);
+    }
+    _restaurarCronometroSalvo();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (!kIsWeb) {
+      FlutterForegroundTask.removeTaskDataCallback(_aoReceberDadosNotificacao);
+    }
     _timer?.cancel();
-    notificadorVanguard.removeListener(_carregarRadarDiario);
-    _materiaController.dispose();
-    _assuntoController.dispose();
-    _observacoesController.dispose();
-    _totalQuestoesController.dispose();
-    _acertosController.dispose();
+    _segundosExibicao.dispose();
     super.dispose();
+  }
+
+  void _aoReceberDadosNotificacao(Object data) {
+    if (data is! Map || !mounted) return;
+    final acumulados = data['segundosAcumulados'];
+    final rodando = data['estaRodando'];
+    final playIso = data['horaUltimoPlay'];
+    if (acumulados is! int || rodando is! bool) return;
+    final horaPlay = playIso is String ? DateTime.tryParse(playIso) : null;
+
+    _timer?.cancel();
+    setState(() {
+      _segundosAcumulados = acumulados;
+      _estaRodando = rodando;
+      _horaUltimoPlay = horaPlay;
+      _sessaoIniciada = rodando || acumulados > 0;
+    });
+    if (rodando && horaPlay != null) {
+      final delta = DateTime.now().difference(horaPlay).inSeconds;
+      _segundosExibicao.value = acumulados + (delta > 0 ? delta : 0);
+      _iniciarTickerUi();
+    } else {
+      _segundosExibicao.value = acumulados;
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _estaRodando && _horaUltimoPlay != null) {
-      setState(() {
-        int segundosDesdeOPlay = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
-        _segundosExibicao = _segundosAcumulados + (segundosDesdeOPlay > 0 ? segundosDesdeOPlay : 0);
-      });
+    if (state == AppLifecycleState.resumed) {
+      estudosController.verificarViradaDeDia();
+      if (_estaRodando && _horaUltimoPlay != null) {
+        final delta = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+        _segundosExibicao.value = _segundosAcumulados + (delta > 0 ? delta : 0);
+      }
     }
   }
 
-  Future<void> _restaurarEstadoCronometro() async {
+  Future<void> _restaurarCronometroSalvo() async {
     final estado = await CronometroBackgroundService.carregarEstado();
     if (estado == null || !mounted) return;
 
+    final atuais = estado.calcularSegundosAtuais();
+    _segundosExibicao.value = atuais;
     setState(() {
       _segundosAcumulados = estado.segundosAcumulados;
       _horaUltimoPlay = estado.horaUltimoPlay;
       _estaRodando = estado.estaRodando;
-      _segundosExibicao = estado.calcularSegundosAtuais();
+      _sessaoIniciada = estado.estaRodando || atuais > 0;
     });
 
     if (_estaRodando) {
-      _iniciarTimerUI();
-      CronometroBackgroundService.salvarEstado(
-        segundosAcumulados: _segundosAcumulados,
-        horaUltimoPlay: _horaUltimoPlay,
-        estaRodando: true,
-      );
+      _iniciarTickerUi();
     }
   }
 
-  void _iniciarTimerUI() {
+  void _iniciarTickerUi() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_horaUltimoPlay != null && mounted) {
-        setState(() {
-          int segundosDesdeOPlay = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
-          _segundosExibicao = _segundosAcumulados + (segundosDesdeOPlay > 0 ? segundosDesdeOPlay : 0);
-        });
-      }
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_estaRodando || _horaUltimoPlay == null) return;
+      final delta = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+      _segundosExibicao.value = _segundosAcumulados + (delta > 0 ? delta : 0);
     });
-  }
-
-  Future<void> _carregarRadarDiario() async {
-    final prefs = await SharedPreferences.getInstance();
-    
-    _metaDiariaSegundos = prefs.getInt('meta_diaria_segundos') ?? 0;
-
-    List<String> dadosSalvos = prefs.getStringList('sessoes_estudo') ?? [];
-    int tempoHoje = 0;
-    DateTime agora = DateTime.now();
-    
-    for (var jsonStr in dadosSalvos) {
-      var map = jsonDecode(jsonStr);
-      if (map['data'] != null) {
-        DateTime dataSessao = DateTime.parse(map['data']);
-        if (dataSessao.year == agora.year && dataSessao.month == agora.month && dataSessao.day == agora.day) {
-          tempoHoje += (map['duracaoSegundos'] as int? ?? 0);
-        }
-      }
-    }
-
-    if (mounted) {
-      setState(() {
-        _tempoEstudadoHoje = tempoHoje;
-      });
-    }
-  }
-
-  String _formatarTempo(int segundosTotais) {
-    int horas = segundosTotais ~/ 3600;
-    int minutos = (segundosTotais % 3600) ~/ 60;
-    int segundos = segundosTotais % 60;
-
-    String horasStr = horas.toString().padLeft(2, '0');
-    String minutosStr = minutos.toString().padLeft(2, '0');
-    String segundosStr = segundos.toString().padLeft(2, '0');
-
-    return '$horasStr:$minutosStr:$segundosStr';
   }
 
   void _alternarCronometro() {
@@ -155,12 +122,12 @@ class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAlive
       _timer?.cancel();
       if (_horaUltimoPlay != null) {
         final delta = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
-        _segundosAcumulados += delta > 0 ? delta : 0;
+        if (delta > 0) _segundosAcumulados += delta;
       }
+      _segundosExibicao.value = _segundosAcumulados;
       setState(() {
-        _estaRodando = false;
         _horaUltimoPlay = null;
-        _segundosExibicao = _segundosAcumulados;
+        _estaRodando = false;
       });
       CronometroBackgroundService.salvarEstado(
         segundosAcumulados: _segundosAcumulados,
@@ -171,395 +138,662 @@ class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAlive
       final agora = DateTime.now();
       setState(() {
         _estaRodando = true;
+        _sessaoIniciada = true;
         _horaUltimoPlay = agora;
       });
+      _iniciarTickerUi();
       CronometroBackgroundService.salvarEstado(
         segundosAcumulados: _segundosAcumulados,
         horaUltimoPlay: agora,
         estaRodando: true,
       );
-      _iniciarTimerUI();
     }
   }
 
-  void _finalizarSessao() {
+  void _pausarSilenciosamente() {
+    if (!_estaRodando) return;
     _timer?.cancel();
-    CronometroBackgroundService.limparEEncerrar();
+    if (_horaUltimoPlay != null) {
+      final delta = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+      if (delta > 0) _segundosAcumulados += delta;
+    }
+    _segundosExibicao.value = _segundosAcumulados;
     setState(() {
-      _estaRodando = false;
-      _segundosAcumulados = 0;
-      _segundosExibicao = 0;
       _horaUltimoPlay = null;
-      _tipoSelecionado = null; 
+      _estaRodando = false;
     });
-    _materiaController.clear();
-    _assuntoController.clear();
-    _observacoesController.clear();
-    _totalQuestoesController.clear();
-    _acertosController.clear();
+    CronometroBackgroundService.salvarEstado(
+      segundosAcumulados: _segundosAcumulados,
+      horaUltimoPlay: null,
+      estaRodando: false,
+    );
   }
 
-  Future<void> _salvarSessaoNoBanco(SessaoEstudo sessao) async {
-    final prefs = await SharedPreferences.getInstance();
-    List<String> sessoesSalvas = prefs.getStringList('sessoes_estudo') ?? [];
-    sessoesSalvas.add(jsonEncode(sessao.toJson()));
-    await prefs.setStringList('sessoes_estudo', sessoesSalvas);
-    
-    notificadorVanguard.value++; 
+  void _resetarCronometro() {
+    _timer?.cancel();
+    _segundosExibicao.value = 0;
+    setState(() {
+      _segundosAcumulados = 0;
+      _horaUltimoPlay = null;
+      _estaRodando = false;
+      _sessaoIniciada = false;
+    });
+    CronometroBackgroundService.limparEEncerrar();
   }
 
-  void _mostrarConfirmacaoDescarte({bool veioDoPainel = false}) {
+  void _confirmarDescarte() {
     showDialog(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF1C1C1C),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Descartar sessão?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          content: const Text('Tem certeza que deseja finalizar sem salvar? O tempo registrado será perdido.', style: TextStyle(color: Colors.grey)),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar', style: TextStyle(color: Colors.white))),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                if (veioDoPainel) Navigator.pop(context);
-                _finalizarSessao();
-              },
-              child: const Text('Sim, finalizar', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _abrirPainelSalvar() async {
-    if (_estaRodando) _alternarCronometro();
-
-    final prefs = await SharedPreferences.getInstance();
-    List<String> dados = prefs.getStringList('sessoes_estudo') ?? [];
-    Set<String> materiasUnicas = {}; 
-    Set<String> assuntosUnicos = {}; 
-    
-    for (var jsonStr in dados) {
-      var map = jsonDecode(jsonStr);
-      if (map['materia'] != null && map['materia'].toString().trim().isNotEmpty) materiasUnicas.add(map['materia'].toString().trim());
-      if (map['assunto'] != null && map['assunto'].toString().trim().isNotEmpty) assuntosUnicos.add(map['assunto'].toString().trim());
-    }
-    
-    List<String> listaMaterias = materiasUnicas.toList()..sort();
-    List<String> listaAssuntos = assuntosUnicos.toList()..sort(); 
-    
-    if (!mounted) return; 
-
-    final GlobalKey<FormState> formKey = GlobalKey<FormState>();
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1C1C1C),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      builder: (BuildContext context) {
-        return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setModalState) {
-            bool mostrarCamposDeQuestao = _tipoSelecionado == 'Questões' || _tipoSelecionado == 'Teoria e Questões' || _tipoSelecionado == 'Simulado';
-
-            return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom, left: 24, right: 24, top: 24),
-              child: SingleChildScrollView(
-                child: Form(
-                  key: formKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text('Registrar Sessão', textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
-                      const SizedBox(height: 24),
-
-                      Autocomplete<String>(
-                        initialValue: TextEditingValue(text: _materiaController.text),
-                        optionsBuilder: (TextEditingValue textEditingValue) {
-                          if (textEditingValue.text.isEmpty) return const Iterable<String>.empty();
-                          return listaMaterias.where((String option) => option.toLowerCase().contains(textEditingValue.text.toLowerCase()));
-                        },
-                        onSelected: (String selection) => _materiaController.text = selection,
-                        fieldViewBuilder: (BuildContext context, TextEditingController fieldController, FocusNode fieldFocusNode, VoidCallback onFieldSubmitted) {
-                          fieldController.addListener(() => _materiaController.text = fieldController.text);
-                          return TextFormField(
-                            controller: fieldController, focusNode: fieldFocusNode, validator: (value) => (value == null || value.trim().isEmpty) ? 'Obrigatório' : null,
-                            decoration: InputDecoration(labelText: 'Matéria *', hintText: 'Ex: Matemática', hintStyle: TextStyle(color: Colors.grey.shade700), labelStyle: TextStyle(color: Colors.grey.shade500), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1))),
-                            style: const TextStyle(color: Colors.white),
-                          );
-                        },
-                        optionsViewBuilder: (BuildContext context, AutocompleteOnSelected<String> onSelected, Iterable<String> options) {
-                          return Align(alignment: Alignment.topLeft, child: Material(color: Colors.transparent, child: Container(width: MediaQuery.of(context).size.width - 48, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: const Color(0xFF2D2D2D), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade800)), child: ListView.builder(padding: EdgeInsets.zero, shrinkWrap: true, itemCount: options.length, itemBuilder: (BuildContext context, int index) { final String option = options.elementAt(index); return InkWell(onTap: () => onSelected(option), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0), child: Text(option, style: const TextStyle(color: Colors.white, fontSize: 15))));}))));
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      Autocomplete<String>(
-                        initialValue: TextEditingValue(text: _assuntoController.text),
-                        optionsBuilder: (TextEditingValue textEditingValue) {
-                          if (textEditingValue.text.isEmpty) return const Iterable<String>.empty();
-                          return listaAssuntos.where((String option) => option.toLowerCase().contains(textEditingValue.text.toLowerCase()));
-                        },
-                        onSelected: (String selection) => _assuntoController.text = selection,
-                        fieldViewBuilder: (BuildContext context, TextEditingController fieldController, FocusNode fieldFocusNode, VoidCallback onFieldSubmitted) {
-                          fieldController.addListener(() => _assuntoController.text = fieldController.text);
-                          return TextFormField(
-                            controller: fieldController, focusNode: fieldFocusNode,
-                            decoration: InputDecoration(labelText: 'Assunto (Opcional)', hintText: 'Ex: Geometria Analítica', hintStyle: TextStyle(color: Colors.grey.shade700), labelStyle: TextStyle(color: Colors.grey.shade500), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
-                            style: const TextStyle(color: Colors.white),
-                          );
-                        },
-                        optionsViewBuilder: (BuildContext context, AutocompleteOnSelected<String> onSelected, Iterable<String> options) {
-                          return Align(alignment: Alignment.topLeft, child: Material(color: Colors.transparent, child: Container(width: MediaQuery.of(context).size.width - 48, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: const Color(0xFF2D2D2D), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade800)), child: ListView.builder(padding: EdgeInsets.zero, shrinkWrap: true, itemCount: options.length, itemBuilder: (BuildContext context, int index) { final String option = options.elementAt(index); return InkWell(onTap: () => onSelected(option), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0), child: Text(option, style: const TextStyle(color: Colors.white, fontSize: 15))));}))));
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      DropdownButtonFormField<String>(
-                        value: _tipoSelecionado, dropdownColor: const Color(0xFF2D2D2D), validator: (value) => (value == null || value.isEmpty) ? 'Obrigatório.' : null,
-                        decoration: InputDecoration(labelText: 'Tipo de estudo *', labelStyle: TextStyle(color: Colors.grey.shade500), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1))),
-                        items: _tiposDeEstudo.map((String tipo) => DropdownMenuItem<String>(value: tipo, child: Text(tipo, style: const TextStyle(color: Colors.white)))).toList(),
-                        onChanged: (String? novoValor) {
-                          setModalState(() {
-                            _tipoSelecionado = novoValor;
-                            if (!mostrarCamposDeQuestao) { _totalQuestoesController.clear(); _acertosController.clear(); }
-                          });
-                        },
-                      ),
-                      
-                      if (mostrarCamposDeQuestao) ...[
-                        const SizedBox(height: 16),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: TextFormField(
-                                controller: _totalQuestoesController, keyboardType: TextInputType.number,
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) return 'Obrigatório';
-                                  int? val = int.tryParse(value);
-                                  if (val == null || val <= 0) return 'Deve ser > 0'; 
-                                  return null;
-                                },
-                                decoration: InputDecoration(labelText: 'Total de Questões', labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1)), errorStyle: const TextStyle(fontSize: 10)),
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: TextFormField(
-                                controller: _acertosController, keyboardType: TextInputType.number,
-                                validator: (value) {
-                                  if (value == null || value.isEmpty) return 'Obrigatório';
-                                  int? acertos = int.tryParse(value);
-                                  int? total = int.tryParse(_totalQuestoesController.text);
-                                  if (acertos == null || acertos < 0) return 'Inválido'; 
-                                  if (total != null && acertos > total) return 'Acertos > Total';
-                                  return null;
-                                },
-                                decoration: InputDecoration(labelText: 'Acertos', labelStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none), errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.redAccent, width: 1)), errorStyle: const TextStyle(fontSize: 10)),
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-
-                      const SizedBox(height: 16),
-
-                      TextFormField(
-                        controller: _observacoesController, maxLines: 3,
-                        decoration: InputDecoration(labelText: 'Observações (Opcional)', labelStyle: TextStyle(color: Colors.grey.shade500), filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                      const SizedBox(height: 24),
-
-                      ElevatedButton(
-                        onPressed: () async {
-                          if (formKey.currentState!.validate()) {
-                            final novaSessao = SessaoEstudo(
-                              materia: _materiaController.text, assunto: _assuntoController.text, tipoEstudo: _tipoSelecionado!, observacoes: _observacoesController.text, duracaoSegundos: _segundosExibicao, data: DateTime.now(), totalQuestoes: int.tryParse(_totalQuestoesController.text), acertos: int.tryParse(_acertosController.text),
-                            );
-                            await _salvarSessaoNoBanco(novaSessao);
-                            if (context.mounted) {
-                              Navigator.pop(context);
-                              _finalizarSessao();
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sessão registrada com sucesso!', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)), backgroundColor: Color(0xFF4DA6FF), behavior: SnackBarBehavior.floating, duration: Duration(seconds: 3)));
-                            }
-                          }
-                        },
-                        style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 18), backgroundColor: const Color(0xFF2D2D2D), elevation: 4, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                        child: const Text('Salvar Registro', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
-                      ),
-                      const SizedBox(height: 8),
-
-                      TextButton(
-                        onPressed: () => _mostrarConfirmacaoDescarte(veioDoPainel: true),
-                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), foregroundColor: Colors.redAccent),
-                        child: const Text('Finalizar sem salvar', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // ===========================================================================
-  // CONSTRUTOR DA BARRA TÁTICA (HUD TOP)
-  // ===========================================================================
-  Widget _construirBarraProgresso() {
-    if (_metaDiariaSegundos <= 0) return const SizedBox.shrink();
-
-    int tempoTotalHoje = _tempoEstudadoHoje + _segundosExibicao;
-    double progresso = tempoTotalHoje / _metaDiariaSegundos;
-
-    // A barra principal enche apenas até aos 100% (1.0)
-    double progressoBase = progresso > 1.0 ? 1.0 : progresso;
-    
-    // O excedente calcula quanto passou dos 100%
-    double progressoExtra = progresso > 1.0 ? progresso - 1.0 : 0.0;
-    
-    // Limitamos o excedente a 1.0 (200% do total) para o layout nunca quebrar
-    if (progressoExtra > 1.0) progressoExtra = 1.0; 
-
-    bool metaAtingida = progresso >= 1.0;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 32.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Hoje: ${_formatarTempo(tempoTotalHoje)}',
-                style: TextStyle(
-                  color: metaAtingida ? const Color(0xFF81C784) : const Color(0xFF9E9E9E),
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                'Meta: ${_formatarTempo(_metaDiariaSegundos)}',
-                style: const TextStyle(color: Color(0xFF9E9E9E), fontSize: 14),
-              ),
-            ],
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Descartar sessão?',
+          style: TextStyle(
+            color: VanguardColors.textPrimary,
+            fontWeight: FontWeight.bold,
           ),
-          const SizedBox(height: 8),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              return Stack(
-                children: [
-                  // 1. O trilho escuro (vazio)
-                  Container(
-                    height: 6,
-                    width: constraints.maxWidth,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2D2D2D),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                  // 2. A barra principal (Azul a encher, Verde quando chega a 100%)
-                  Container(
-                    height: 6,
-                    width: constraints.maxWidth * progressoBase,
-                    decoration: BoxDecoration(
-                      color: metaAtingida ? const Color(0xFF81C784) : const Color(0xFF9E9E9E),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                  // 3. A barra excedente (Inicia por cima com menor opacidade)
-                  if (progressoExtra > 0)
-                    Container(
-                      height: 6,
-                      width: constraints.maxWidth * progressoExtra,
-                      decoration: BoxDecoration(
-                        color: const Color.fromARGB(255, 51, 153, 56).withValues(alpha: 0.8), 
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                ],
-              );
+        ),
+        content: const Text(
+          'O tempo cronometrado será zerado e não será salvo no seu histórico.',
+          style: TextStyle(color: VanguardColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: VanguardColors.textPrimary),
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _resetarCronometro();
             },
+            child: const Text(
+              'Sim, descartar',
+              style: TextStyle(
+                color: VanguardColors.danger,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    super.build(context); 
-    
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // A NOSSA NOVA BARRA DE PROGRESSO COLOCADA NO TOPO
-            _construirBarraProgresso(),
-            
-            const Spacer(),
-            
-            // O CRONÓMETRO CENTRALIZADO COMO SEMPRE
-            Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                GestureDetector(
-                  onTap: _alternarCronometro,
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(
-                    _formatarTempo(_segundosExibicao), 
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 72,
-                      fontWeight: FontWeight.w200,
-                      color: Colors.white,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
+  void _abrirPainelSalvar() {
+    _pausarSilenciosamente();
+    final duracao = _segundosExibicao.value;
+    if (duracao <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Aguarde pelo menos 1 segundo antes de salvar a sessão.',
+            style: TextStyle(
+              color: VanguardColors.onWarning,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          backgroundColor: VanguardColors.warning,
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: VanguardColors.surface1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _PainelSalvarSessaoCronometro(
+        duracaoSegundos: duracao,
+        aoSalvo: _resetarCronometro,
+      ),
+    );
+  }
+
+  Widget _construirHudMeta(int segundosCronometro) {
+    return ListenableBuilder(
+      listenable: estudosController,
+      builder: (context, _) {
+        final meta = estudosController.metaDiariaSegundos;
+        final estudadoHoje = estudosController.segundosEstudadosNoDia();
+
+        if (meta <= 0) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Center(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: widget.aoEditarMeta,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: VanguardTheme.cardDecoration(radius: 20),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.track_changes_rounded,
+                        size: 16,
+                        color: VanguardColors.primary,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Definir meta diária',
+                        style: TextStyle(
+                          color: VanguardColors.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                if (_segundosExibicao > 0 || _estaRodando) ...[
-                  const SizedBox(height: 48),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _abrirPainelSalvar,
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 20),
-                        backgroundColor: const Color(0xFF2D2D2D),
-                        foregroundColor: const Color(0xFFFFFFFF),
-                        elevation: 4,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+          );
+        }
+
+        final tempoTotal = estudadoHoje + segundosCronometro;
+        final progresso = (tempoTotal / meta).clamp(0.0, 1.0);
+        final bateuMeta = tempoTotal >= meta;
+        final excedente = bateuMeta ? tempoTotal - meta : 0;
+        final progressoExtra =
+            bateuMeta ? (excedente / meta).clamp(0.0, 1.0) : 0.0;
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: widget.aoEditarMeta,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: VanguardTheme.cardDecoration(radius: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Hoje: ${Formatadores.duracaoCurta(tempoTotal)} / ${Formatadores.duracaoCurta(meta)}',
+                        style: TextStyle(
+                          color: bateuMeta
+                              ? VanguardColors.success
+                              : VanguardColors.textPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      child: const Text('Finalizar e Salvar', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    ),
+                      Text(
+                        bateuMeta
+                            ? '+${Formatadores.duracaoCurta(excedente)}'
+                            : '${(progresso * 100).toStringAsFixed(0)}%',
+                        style: TextStyle(
+                          color: bateuMeta
+                              ? VanguardColors.success
+                              : VanguardColors.primary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 16),
-                  TextButton(
-                    onPressed: () => _mostrarConfirmacaoDescarte(veioDoPainel: false),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      foregroundColor: Colors.redAccent,
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Stack(
+                      children: [
+                        Container(
+                          height: 6,
+                          color: VanguardColors.surface0,
+                        ),
+                        FractionallySizedBox(
+                          widthFactor: progresso,
+                          child: Container(
+                            height: 6,
+                            color: bateuMeta
+                                ? VanguardColors.success
+                                : VanguardColors.primary,
+                          ),
+                        ),
+                        if (bateuMeta && progressoExtra > 0)
+                          FractionallySizedBox(
+                            widthFactor: progressoExtra,
+                            child: Container(
+                              height: 6,
+                              color: VanguardColors.primary,
+                            ),
+                          ),
+                      ],
                     ),
-                    child: const Text('Finalizar sem salvar', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
                   ),
                 ],
-              ],
+              ),
             ),
-            const Spacer(),
-          ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+
+    final String textoStatus;
+    final Color corStatus;
+    final IconData iconeStatus;
+
+    if (_estaRodando) {
+      textoStatus = 'EM FOCO';
+      corStatus = VanguardColors.primary;
+      iconeStatus = Icons.bolt_rounded;
+    } else if (_sessaoIniciada) {
+      textoStatus = 'PAUSADO';
+      corStatus = VanguardColors.warning;
+      iconeStatus = Icons.pause_circle_outline_rounded;
+    } else {
+      textoStatus = 'PRONTO PARA INICIAR';
+      corStatus = VanguardColors.textMuted;
+      iconeStatus = Icons.timer_outlined;
+    }
+
+    return SafeArea(
+      child: Column(
+        children: [
+          ValueListenableBuilder<int>(
+            valueListenable: _segundosExibicao,
+            builder: (_, segs, _) => _construirHudMeta(segs),
+          ),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Pílula de status (PRONTO / EM FOCO / PAUSADO)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: corStatus.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: corStatus.withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(iconeStatus, size: 15, color: corStatus),
+                          const SizedBox(width: 6),
+                          Text(
+                            textoStatus,
+                            style: TextStyle(
+                              color: corStatus,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Relógio principal (toque como atalho + fonte w300 legível)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: _alternarCronometro,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _segundosExibicao,
+                          builder: (_, segs, _) {
+                            return Text(
+                              Formatadores.relogio(segs),
+                              style: TextStyle(
+                                fontSize: 64,
+                                fontWeight: FontWeight.w300,
+                                letterSpacing: 2.0,
+                                color: _estaRodando
+                                    ? VanguardColors.textPrimary
+                                    : (_sessaoIniciada
+                                        ? VanguardColors.warning
+                                        : VanguardColors.textPrimary),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+
+                    // Botão explícito Iniciar / Pausar / Retomar
+                    SizedBox(
+                      width: 220,
+                      child: ElevatedButton.icon(
+                        onPressed: _alternarCronometro,
+                        icon: Icon(
+                          _estaRodando
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 26,
+                        ),
+                        label: Text(
+                          _estaRodando
+                              ? 'Pausar'
+                              : (_sessaoIniciada ? 'Retomar' : 'Iniciar Foco'),
+                        ),
+                        style: _estaRodando
+                            ? VanguardTheme.secondaryButtonStyle()
+                            : VanguardTheme.primaryButtonStyle(),
+                      ),
+                    ),
+
+                    if (_sessaoIniciada) ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: 220,
+                        child: ElevatedButton.icon(
+                          onPressed: _abrirPainelSalvar,
+                          icon: const Icon(Icons.check_rounded, size: 22),
+                          label: const Text('Finalizar e Salvar'),
+                          style: VanguardTheme.primaryButtonStyle(
+                            backgroundColor: VanguardColors.success,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _confirmarDescarte,
+                        child: const Text(
+                          'Descartar sessão',
+                          style: TextStyle(
+                            color: VanguardColors.danger,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PainelSalvarSessaoCronometro extends StatefulWidget {
+  final int duracaoSegundos;
+  final VoidCallback aoSalvo;
+
+  const _PainelSalvarSessaoCronometro({
+    required this.duracaoSegundos,
+    required this.aoSalvo,
+  });
+
+  @override
+  State<_PainelSalvarSessaoCronometro> createState() =>
+      _PainelSalvarSessaoCronometroState();
+}
+
+class _PainelSalvarSessaoCronometroState
+    extends State<_PainelSalvarSessaoCronometro> {
+  final _formKey = GlobalKey<FormState>();
+  final _materiaController = TextEditingController();
+  final _assuntoController = TextEditingController();
+  final _obsController = TextEditingController();
+  final _totalQuestoesController = TextEditingController();
+  final _acertosController = TextEditingController();
+  String? _tipoSelecionado;
+
+  @override
+  void dispose() {
+    _materiaController.dispose();
+    _assuntoController.dispose();
+    _obsController.dispose();
+    _totalQuestoesController.dispose();
+    _acertosController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvar() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    final exigeQ = SessaoEstudo.exigeQuestoes(_tipoSelecionado);
+    final novaSessao = SessaoEstudo(
+      materia: _materiaController.text,
+      assunto: _assuntoController.text,
+      tipoEstudo: _tipoSelecionado!,
+      observacoes: _obsController.text,
+      duracaoSegundos: widget.duracaoSegundos,
+      data: DateTime.now(),
+      totalQuestoes:
+          exigeQ ? int.tryParse(_totalQuestoesController.text) : null,
+      acertos: exigeQ ? int.tryParse(_acertosController.text) : null,
+    );
+
+    await estudosController.adicionarSessao(novaSessao);
+    widget.aoSalvo();
+    if (!mounted) return;
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Sessão salva no histórico!',
+          style: TextStyle(
+            color: VanguardColors.onSuccess,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        backgroundColor: VanguardColors.success,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mostrarQuestoes = SessaoEstudo.exigeQuestoes(_tipoSelecionado);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+        left: 24,
+        right: 24,
+        top: 12,
+      ),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              VanguardTheme.sheetDragHandle(),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Registrar Sessão',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: VanguardColors.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Duração: ${Formatadores.relogio(widget.duracaoSegundos)}',
+                          style: const TextStyle(
+                            color: VanguardColors.primary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Fechar',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: VanguardColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              CampoAutocomplete(
+                controller: _materiaController,
+                opcoes: estudosController.materiasUnicas,
+                label: 'Matéria *',
+                hint: 'Ex: Matemática',
+                validator: (value) => (value == null || value.trim().isEmpty)
+                    ? 'Obrigatório'
+                    : null,
+              ),
+              const SizedBox(height: 16),
+
+              CampoAutocomplete(
+                controller: _assuntoController,
+                opcoes: estudosController.assuntosUnicos,
+                label: 'Assunto (Opcional)',
+                hint: 'Ex: Geometria Analítica',
+              ),
+              const SizedBox(height: 16),
+
+              DropdownButtonFormField<String>(
+                initialValue: _tipoSelecionado,
+                dropdownColor: VanguardColors.surface2,
+                validator: (value) =>
+                    (value == null || value.isEmpty) ? 'Obrigatório' : null,
+                decoration:
+                    VanguardTheme.inputDecoration(label: 'Tipo de estudo *'),
+                items: SessaoEstudo.tiposValidos
+                    .map((tipo) => DropdownMenuItem<String>(
+                          value: tipo,
+                          child: Text(
+                            tipo,
+                            style: const TextStyle(
+                              color: VanguardColors.textPrimary,
+                            ),
+                          ),
+                        ))
+                    .toList(),
+                onChanged: (novoValor) {
+                  setState(() {
+                    _tipoSelecionado = novoValor;
+                    if (!SessaoEstudo.exigeQuestoes(novoValor)) {
+                      _totalQuestoesController.clear();
+                      _acertosController.clear();
+                    }
+                  });
+                },
+              ),
+
+              if (mostrarQuestoes) ...[
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _totalQuestoesController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(4),
+                        ],
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return 'Obrigatório';
+                          }
+                          final val = int.tryParse(value);
+                          if (val == null || val <= 0) return 'Deve ser > 0';
+                          return null;
+                        },
+                        decoration: VanguardTheme.inputDecoration(
+                          label: 'Total Questões *',
+                        ),
+                        style:
+                            const TextStyle(color: VanguardColors.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _acertosController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(4),
+                        ],
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return 'Obrigatório';
+                          }
+                          final acertos = int.tryParse(value);
+                          final total =
+                              int.tryParse(_totalQuestoesController.text);
+                          if (acertos == null || acertos < 0) return 'Inválido';
+                          if (total != null && acertos > total) {
+                            return 'Maior que total';
+                          }
+                          return null;
+                        },
+                        decoration:
+                            VanguardTheme.inputDecoration(label: 'Acertos *'),
+                        style:
+                            const TextStyle(color: VanguardColors.textPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _obsController,
+                maxLines: 3,
+                decoration: VanguardTheme.inputDecoration(
+                  label: 'Observações (Opcional)',
+                ),
+                style: const TextStyle(color: VanguardColors.textPrimary),
+              ),
+              const SizedBox(height: 24),
+
+              ElevatedButton(
+                onPressed: _salvar,
+                style: VanguardTheme.primaryButtonStyle(),
+                child: const Text('Salvar Registro'),
+              ),
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
       ),
     );
