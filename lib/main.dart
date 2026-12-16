@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // <-- Biblioteca que permite controlar a tela
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'servicos/cronometro_background_service.dart';
 import 'telas/tela_base.dart';
 
 void main() {
   // Garante que o motor do Flutter está pronto antes de dar ordens ao sistema
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterForegroundTask.initCommunicationPort();
+  CronometroBackgroundService.inicializar();
   
   // Trava o aplicativo EXCLUSIVAMENTE na vertical (Retrato)
   SystemChrome.setPreferredOrientations([

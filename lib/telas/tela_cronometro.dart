@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../modelos/sessao_estudo.dart';
+import '../servicos/cronometro_background_service.dart';
 
 class TelaCronometro extends StatefulWidget {
   const TelaCronometro({super.key});
@@ -13,7 +14,7 @@ class TelaCronometro extends StatefulWidget {
   State<TelaCronometro> createState() => _TelaCronometroState();
 }
 
-class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAliveClientMixin {
+class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   
   @override
   bool get wantKeepAlive => true; 
@@ -49,12 +50,15 @@ class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAlive
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _carregarRadarDiario();
+    _restaurarEstadoCronometro();
     notificadorVanguard.addListener(_carregarRadarDiario); 
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     notificadorVanguard.removeListener(_carregarRadarDiario);
     _materiaController.dispose();
@@ -63,6 +67,49 @@ class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAlive
     _totalQuestoesController.dispose();
     _acertosController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _estaRodando && _horaUltimoPlay != null) {
+      setState(() {
+        int segundosDesdeOPlay = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+        _segundosExibicao = _segundosAcumulados + (segundosDesdeOPlay > 0 ? segundosDesdeOPlay : 0);
+      });
+    }
+  }
+
+  Future<void> _restaurarEstadoCronometro() async {
+    final estado = await CronometroBackgroundService.carregarEstado();
+    if (estado == null || !mounted) return;
+
+    setState(() {
+      _segundosAcumulados = estado.segundosAcumulados;
+      _horaUltimoPlay = estado.horaUltimoPlay;
+      _estaRodando = estado.estaRodando;
+      _segundosExibicao = estado.calcularSegundosAtuais();
+    });
+
+    if (_estaRodando) {
+      _iniciarTimerUI();
+      CronometroBackgroundService.salvarEstado(
+        segundosAcumulados: _segundosAcumulados,
+        horaUltimoPlay: _horaUltimoPlay,
+        estaRodando: true,
+      );
+    }
+  }
+
+  void _iniciarTimerUI() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_horaUltimoPlay != null && mounted) {
+        setState(() {
+          int segundosDesdeOPlay = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+          _segundosExibicao = _segundosAcumulados + (segundosDesdeOPlay > 0 ? segundosDesdeOPlay : 0);
+        });
+      }
+    });
   }
 
   Future<void> _carregarRadarDiario() async {
@@ -107,31 +154,37 @@ class _TelaCronometroState extends State<TelaCronometro> with AutomaticKeepAlive
     if (_estaRodando) {
       _timer?.cancel();
       if (_horaUltimoPlay != null) {
-        _segundosAcumulados += DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+        final delta = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
+        _segundosAcumulados += delta > 0 ? delta : 0;
       }
       setState(() {
         _estaRodando = false;
-        _horaUltimoPlay = null; 
+        _horaUltimoPlay = null;
+        _segundosExibicao = _segundosAcumulados;
       });
+      CronometroBackgroundService.salvarEstado(
+        segundosAcumulados: _segundosAcumulados,
+        horaUltimoPlay: null,
+        estaRodando: false,
+      );
     } else {
+      final agora = DateTime.now();
       setState(() {
         _estaRodando = true;
-        _horaUltimoPlay = DateTime.now(); 
+        _horaUltimoPlay = agora;
       });
-      
-      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-        if (_horaUltimoPlay != null) {
-          setState(() {
-            int segundosDesdeOPlay = DateTime.now().difference(_horaUltimoPlay!).inSeconds;
-            _segundosExibicao = _segundosAcumulados + segundosDesdeOPlay;
-          });
-        }
-      });
+      CronometroBackgroundService.salvarEstado(
+        segundosAcumulados: _segundosAcumulados,
+        horaUltimoPlay: agora,
+        estaRodando: true,
+      );
+      _iniciarTimerUI();
     }
   }
 
   void _finalizarSessao() {
     _timer?.cancel();
+    CronometroBackgroundService.limparEEncerrar();
     setState(() {
       _estaRodando = false;
       _segundosAcumulados = 0;

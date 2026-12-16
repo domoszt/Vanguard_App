@@ -1,6 +1,7 @@
 // lib/telas/tela_historico.dart
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../modelos/sessao_estudo.dart';
 import 'tela_estatisticas.dart';
@@ -275,6 +276,10 @@ class _TelaHistoricoState extends State<TelaHistorico> with AutomaticKeepAliveCl
     final obsController = TextEditingController(text: sessaoOriginal.observacoes);
     final totalQuestoesController = TextEditingController(text: sessaoOriginal.totalQuestoes?.toString() ?? '');
     final acertosController = TextEditingController(text: sessaoOriginal.acertos?.toString() ?? '');
+    final int horasOriginais = sessaoOriginal.duracaoSegundos ~/ 3600;
+    final int minutosOriginais = (sessaoOriginal.duracaoSegundos % 3600) ~/ 60;
+    final horasController = TextEditingController(text: horasOriginais > 0 ? horasOriginais.toString() : '');
+    final minutosController = TextEditingController(text: minutosOriginais > 0 ? minutosOriginais.toString() : '');
     String? tipoSelecionado = sessaoOriginal.tipoEstudo;
 
     showModalBottomSheet(
@@ -297,6 +302,30 @@ class _TelaHistoricoState extends State<TelaHistorico> with AutomaticKeepAliveCl
                     children: [
                       const Text('Editar Sessão', textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
                       const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: horasController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              decoration: InputDecoration(labelText: 'Horas', filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: TextFormField(
+                              controller: minutosController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              decoration: InputDecoration(labelText: 'Minutos', filled: true, fillColor: const Color(0xFF0F0F0F), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
                       TextFormField(
                         controller: materiaController,
                         validator: (value) => (value == null || value.trim().isEmpty) ? 'Obrigatório' : null,
@@ -349,8 +378,12 @@ class _TelaHistoricoState extends State<TelaHistorico> with AutomaticKeepAliveCl
                           if (formKey.currentState!.validate()) {
                             int index = _todasSessoes.indexWhere((s) => s.data == sessaoOriginal.data);
                             if (index != -1) {
+                              int h = int.tryParse(horasController.text.trim()) ?? 0;
+                              int m = int.tryParse(minutosController.text.trim()) ?? 0;
+                              int segundosRestantes = sessaoOriginal.duracaoSegundos % 60;
+                              int novaDuracao = (h == 0 && m == 0) ? 0 : (h * 3600) + (m * 60) + segundosRestantes;
                               _todasSessoes[index] = SessaoEstudo(
-                                materia: materiaController.text, assunto: assuntoController.text, tipoEstudo: tipoSelecionado!, observacoes: obsController.text, duracaoSegundos: sessaoOriginal.duracaoSegundos, data: sessaoOriginal.data, totalQuestoes: int.tryParse(totalQuestoesController.text), acertos: int.tryParse(acertosController.text),
+                                materia: materiaController.text, assunto: assuntoController.text, tipoEstudo: tipoSelecionado!, observacoes: obsController.text, duracaoSegundos: novaDuracao, data: sessaoOriginal.data, totalQuestoes: int.tryParse(totalQuestoesController.text), acertos: int.tryParse(acertosController.text),
                                 rev24h: sessaoOriginal.rev24h, rev7d: sessaoOriginal.rev7d, rev30d: sessaoOriginal.rev30d, 
                               );
                               _salvarTodasSessoesNoBanco();
@@ -500,33 +533,43 @@ class _TelaHistoricoState extends State<TelaHistorico> with AutomaticKeepAliveCl
               final sessao = sessoesFiltradas[index];
               Color corMateria = GeradorCores.obterCor(sessao.materia);
 
-              return GestureDetector(
-                onLongPress: () => _mostrarMenuOpcoes(sessao),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 12), padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: const Color(0xFF1C1C1C), borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    children: [
-                      Container(width: 4, height: _filtroTempo == 2 ? 50 : 40, decoration: BoxDecoration(color: corMateria, borderRadius: BorderRadius.circular(4))),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_filtroTempo == 2) ...[
-                              Text("${sessao.data.day.toString().padLeft(2, '0')}/${sessao.data.month.toString().padLeft(2, '0')}/${sessao.data.year}", style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontWeight: FontWeight.bold)),
-                              const SizedBox(height: 4),
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(color: const Color(0xFF1C1C1C), borderRadius: BorderRadius.circular(12)),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _mostrarDetalhes(sessao),
+                  onLongPress: () => _mostrarMenuOpcoes(sessao),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 4, 14),
+                    child: Row(
+                      children: [
+                        Container(width: 4, height: _filtroTempo == 2 ? 50 : 40, decoration: BoxDecoration(color: corMateria, borderRadius: BorderRadius.circular(4))),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (_filtroTempo == 2) ...[
+                                Text("${sessao.data.day.toString().padLeft(2, '0')}/${sessao.data.month.toString().padLeft(2, '0')}/${sessao.data.year}", style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontWeight: FontWeight.bold)),
+                                const SizedBox(height: 4),
+                              ],
+                              Text(sessao.materia, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white)),
+                              if (sessao.assunto.trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(sessao.assunto, style: TextStyle(color: Colors.grey.shade400, fontSize: 14)),
+                              ],
                             ],
-                            Text(sessao.materia, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white)),
-                            if (sessao.assunto.trim().isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(sessao.assunto, style: TextStyle(color: Colors.grey.shade400, fontSize: 14)),
-                            ],
-                          ],
+                          ),
                         ),
-                      ),
-                      Text(_formatarTempo(sessao.duracaoSegundos), style: TextStyle(color: corMateria, fontWeight: FontWeight.bold, fontSize: 16)),
-                    ],
+                        Text(_formatarTempo(sessao.duracaoSegundos), style: TextStyle(color: corMateria, fontWeight: FontWeight.bold, fontSize: 16)),
+                        IconButton(
+                          onPressed: () => _mostrarMenuOpcoes(sessao),
+                          icon: Icon(Icons.more_vert_rounded, color: Colors.grey.shade500, size: 20),
+                          tooltip: 'Opções',
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
