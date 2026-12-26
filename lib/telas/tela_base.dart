@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import '../core/theme/vanguard_theme.dart';
 import '../core/utils/formatadores.dart';
 import '../data/repositories/backup_service.dart';
+import '../data/repositories/mentor_repository.dart';
 import '../servicos/cronometro_background_service.dart';
 import '../state/estudos_controller.dart';
 import 'painel_adicionar_manual.dart';
 import 'tela_cronometro.dart';
 import 'tela_desempenho.dart';
 import 'tela_historico.dart';
+import 'tela_mentor.dart';
 import 'tela_modo_prova.dart';
 import 'tela_revisoes.dart';
 
@@ -22,10 +24,11 @@ class TelaBase extends StatefulWidget {
 
 class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
   static const List<String> _titulosAbas = [
-    'Cronômetro',
+    'Foco',
     'Histórico',
     'Revisões',
-    'Desempenho',
+    'Dados',
+    'Mentor',
   ];
 
   int _indiceAtual = 0;
@@ -462,6 +465,9 @@ class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
           TextButton(
             onPressed: () async {
               await estudosController.apagarTodosOsDados();
+              final mentorRepo = MentorRepository();
+              await mentorRepo.limparMensagens();
+              await mentorRepo.limparMemorias();
               await CronometroBackgroundService.limparEEncerrar();
               await CronometroBackgroundService.limparModoProva();
               if (dialogContext.mounted) Navigator.pop(dialogContext);
@@ -727,6 +733,7 @@ class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
           TelaHistorico(aoAdicionarManual: _abrirPainelAdicionarManual),
           const TelaRevisoes(),
           const TelaDesempenho(),
+          const TelaMentor(),
         ],
       ),
       bottomNavigationBar: Container(
@@ -758,7 +765,7 @@ class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
           items: const [
             BottomNavigationBarItem(
               icon: Icon(Icons.timer_rounded),
-              label: 'Cronômetro',
+              label: 'Foco',
             ),
             BottomNavigationBarItem(
               icon: Icon(Icons.calendar_month_rounded),
@@ -770,7 +777,11 @@ class _TelaBaseState extends State<TelaBase> with WidgetsBindingObserver {
             ),
             BottomNavigationBarItem(
               icon: Icon(Icons.query_stats_rounded),
-              label: 'Desempenho',
+              label: 'Dados',
+            ),
+            BottomNavigationBarItem(
+              icon: Icon(Icons.auto_awesome_rounded),
+              label: 'Mentor',
             ),
           ],
         ),

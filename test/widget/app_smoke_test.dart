@@ -9,21 +9,22 @@ void main() {
     await estudosController.inicializar();
   });
 
-  testWidgets('renderiza 4 abas, botao Iniciar Foco e estado pausado explicito',
+  testWidgets('renderiza 5 abas, Cronometro explicito, Dados e aba Mentor offline',
       (tester) async {
     await tester.pumpWidget(const MeuApp());
     await tester.pumpAndSettle();
 
-    // Aba 1: Cronômetro com botão explícito e status pill
+    // Aba 1: Foco com botão explícito e status pill
     expect(find.text('PRONTO PARA INICIAR'), findsOneWidget);
     expect(find.text('Iniciar Foco'), findsOneWidget);
     expect(find.text('Definir meta diária'), findsOneWidget);
 
-    // Todas as 4 labels visíveis na BottomNavigationBar
-    expect(find.text('Cronômetro'), findsWidgets);
+    // Todas as 5 labels visíveis na BottomNavigationBar
+    expect(find.text('Foco'), findsWidgets);
     expect(find.text('Histórico'), findsOneWidget);
     expect(find.text('Revisões'), findsOneWidget);
-    expect(find.text('Desempenho'), findsOneWidget);
+    expect(find.text('Dados'), findsOneWidget);
+    expect(find.text('Mentor'), findsOneWidget);
 
     // Iniciar foco -> muda para EM FOCO e exibe Pausar + Finalizar e Salvar
     await tester.tap(find.text('Iniciar Foco'));
@@ -38,11 +39,19 @@ void main() {
     expect(find.text('PAUSADO'), findsOneWidget);
     expect(find.text('Retomar'), findsOneWidget);
 
-    // Navegar para Desempenho e verificar indicador neutro '—' quando 0 questões
-    await tester.tap(find.text('Desempenho'));
+    // Navegar para Dados e verificar indicador neutro '—' quando 0 questões
+    await tester.tap(find.text('Dados'));
     await tester.pumpAndSettle();
     expect(find.text('—'), findsOneWidget);
     expect(find.text('Questões & Precisão'), findsOneWidget);
     expect(find.text('Tempo de Estudo'), findsOneWidget);
+
+    // Navegar para Mentor e verificar diagnóstico offline + perguntas rápidas + banner de chave
+    await tester.tap(find.text('Mentor'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sem registros para analisar ainda'), findsOneWidget);
+    expect(find.text('Ative o Chat com IA (Grátis)'), findsOneWidget);
+    expect(find.text('Sugestões para o Mentor'), findsOneWidget);
+    expect(find.text('Outras'), findsOneWidget);
   });
 }
