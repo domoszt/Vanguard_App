@@ -1,17 +1,16 @@
-## 🧠 Vanguard v2.1.0 — Mentor IA Híbrido & Memória Persistente
+## ✨ Vanguard v2.2.0 — Mentor Clean, Escopo Ampliado & Resiliência
 
-### ✨ Novidades Principais
-- **Nova 5ª aba `Mentor` (IA Híbrida):**
-  - **Diagnóstico Rápido 100% Offline:** cards automáticos de *Foco de Hoje*, *Ponto de Dificuldade* e *Equilíbrio do Mês* disponíveis mesmo sem internet.
-  - **Chat com IA (Google Gemini API):** responde perguntas abertas com base exclusiva em um dossiê exato pré-calculado dos seus dados reais de estudo (mês atual, 7d, 30d, geral, piores matérias/assuntos, revisões atrasadas, ofensiva, meta e observações).
-  - **Respostas Visuais Formatadas:** renderização rica nativa com títulos em destaque, **negrito**, listas estruturadas, emojis estratégicos e botão **Copiar** em cada resposta.
-  - **18 Sugestões Práticas Rotativas:** 5 sugestões variadas exibidas por vez + botão **`Outras`** para sortear novas perguntas úteis na hora.
-  - **Memória Persistente do Mentor:** aprende automaticamente suas preferências e padrões de estudo e os lembra mesmo após a limpeza automática de 24h do chat — com painel dedicado (**🧠 Memória do Mentor**) para visualizar, adicionar ou remover qualquer item.
-  - **Histórico Temporário (24h):** conversas expiram automaticamente após 24 horas para manter o contexto sempre atual e o app leve.
-  - **Blindagem Completa:** resposta instantânea offline quando a base está vazia, modelo rápido (`gemini-flash-lite-latest`) com auto-descoberta em caso de `404` e fallback inteligente offline se a conexão cair.
-- **Navegação Atualizada para 5 Abas:** rótulos curtos e legíveis em telas mobile (`Foco` | `Histórico` | `Revisões` | `Dados` | `Mentor`).
+### 🎯 Novidades Principais
+- **Aba `Mentor` totalmente redesenhada (Clean & Chat-First):**
+  - Removidos os cards genéricos do topo para deixar a tela leve, espaçosa e focada na conversa.
+  - Barra superior discreta com ações rápidas (*Nova conversa*, *Memória do Mentor* e *Chave da IA*).
+  - Respostas com **estilo editorial minimalista**: sem excesso de emojis, títulos com barrinha azul discreta e hierarquia tipográfica limpa entre negrito e corpo de texto.
+- **Mais Liberdade no Mentor (Estudos + Concursos):**
+  - Além de analisar seus dados reais no Vanguard, o Mentor agora responde sobre **concursos, vestibulares, editais, bancas, conteúdos programáticos, datas de provas e estratégias de estudo** — inclusive quando ainda não há sessões registradas — mantendo a recusa apenas para assuntos aleatórios fora de estudos.
+  - **Busca em tempo real no Google sob demanda:** perguntas sobre datas, editais e concursos acionam `google_search` na Gemini API (com fallback automático para modo rápido caso o plano gratuito recuse ou demore).
+- **Failover Automático de Modelos:**
+  - Proteção contra sobrecarga (`HTTP 503`), cota (`429`) e modelos descontinuados (`404`): alterna automaticamente entre `gemini-flash-lite-latest`, `gemini-flash-latest` e outros modelos ativos da sua chave.
 
-### ⚙️ Engenharia & Qualidade
-- Permissão `INTERNET` adicionada ao `AndroidManifest.xml` para suporte completo no APK de release.
-- Chave da Gemini API armazenada exclusivamente no aparelho (nunca versionada no Git e excluída do Backup).
-- `flutter analyze`: **0 issues** e **23 testes automatizados** passando no CI.
+### ⚙️ Engenharia & Release
+- Workflow de Release preparado para assinatura fixa via GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
+- `flutter analyze`: **0 issues** e **23/23 testes automatizados** passando.

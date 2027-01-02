@@ -79,6 +79,7 @@ void main() {
         expect(request.url.toString(), contains('gemini-flash-lite-latest:generateContent'));
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         expect(body['system_instruction'], isNotNull);
+        expect(body['tools'], isNull);
         return http.Response(
           jsonEncode({
             'candidates': [
@@ -145,7 +146,8 @@ void main() {
     test('descobre modelo disponivel automaticamente quando o padrao retorna 404', () async {
       final mockClient = MockClient((request) async {
         final url = request.url.toString();
-        if (url.contains('gemini-flash-lite-latest:generateContent')) {
+        if (url.contains('gemini-flash-lite-latest:generateContent') ||
+            url.contains('gemini-flash-latest:generateContent')) {
           return http.Response('{"error":{"code":404}}', 404);
         }
         if (url.contains('/v1beta/models?key=')) {

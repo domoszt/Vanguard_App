@@ -21,24 +21,22 @@ class _TelaMentorState extends State<TelaMentor>
   bool get wantKeepAlive => true;
 
   static const List<String> _bancoPerguntas = [
-    '⚠️ Onde estou errando mais questões?',
-    '🎯 O que devo focar hoje com base nos meus dados?',
-    '📊 O que eu mais estudei este mês?',
-    '🔥 Como está minha constância e minha meta diária?',
-    '⚖️ Qual matéria estou deixando de lado ultimamente?',
-    '📉 Quais assuntos estão puxando minha nota para baixo?',
-    '🔁 Quais revisões atrasadas são mais urgentes agora?',
-    '⏳ Como está meu equilíbrio entre Teoria e Questões?',
-    '🧭 Monte minha ordem de prioridades para os próximos 3 dias',
-    '🚀 Me dê um plano rápido para melhorar minha pior matéria',
-    '🏆 Como estou indo nos simulados até agora?',
-    '📈 Em quais matérias já estou com desempenho forte?',
-    '🔍 Analise minhas observações recentes e aponte padrões',
-    '📅 Compare minha última semana com o restante do mês',
-    '📚 Quais 3 assuntos merecem bateria de questões hoje?',
-    '💡 Que ajuste prático devo fazer na minha rotina esta semana?',
-    '🗓️ Faça um raio-x completo do meu mês atual',
-    '⏱️ Qual matéria consome mais tempo com menos retorno?',
+    'Onde estou errando mais questões?',
+    'O que devo focar hoje com base nos meus dados?',
+    'O que eu mais estudei este mês?',
+    'Como está minha constância e minha meta diária?',
+    'Qual matéria estou deixando de lado ultimamente?',
+    'Quais assuntos estão puxando minha nota para baixo?',
+    'Quais revisões atrasadas são mais urgentes agora?',
+    'Como está meu equilíbrio entre Teoria e Questões?',
+    'Monte minha ordem de prioridades para os próximos 3 dias',
+    'Plano rápido para melhorar minha pior matéria',
+    'Quais concursos estão previstos ou com edital aberto?',
+    'O que mais cai nas provas da minha área?',
+    'Como estou indo nos simulados até agora?',
+    'Analise minhas observações recentes e aponte padrões',
+    'Que ajuste prático devo fazer na minha rotina esta semana?',
+    'Faça um raio-x completo do meu mês atual',
   ];
 
   final Random _random = Random();
@@ -54,7 +52,6 @@ class _TelaMentorState extends State<TelaMentor>
   String? _apiKey;
   bool _carregandoInicial = true;
   bool _enviando = false;
-  bool _insightsExpandidos = true;
 
   @override
   void initState() {
@@ -65,7 +62,7 @@ class _TelaMentorState extends State<TelaMentor>
 
   List<String> _sortearSugestoes() {
     final copia = List<String>.from(_bancoPerguntas)..shuffle(_random);
-    return copia.take(5).toList();
+    return copia.take(4).toList();
   }
 
   @override
@@ -84,7 +81,6 @@ class _TelaMentorState extends State<TelaMentor>
       _apiKey = key;
       _mensagens = msgs;
       _memorias = mems;
-      _insightsExpandidos = msgs.isEmpty;
       _carregandoInicial = false;
     });
   }
@@ -92,31 +88,6 @@ class _TelaMentorState extends State<TelaMentor>
   Future<void> _enviarPergunta(String textoBruto) async {
     final pergunta = textoBruto.trim();
     if (pergunta.isEmpty || _enviando) return;
-
-    // Blindagem 1: se ainda não há sessões registradas, responde instantaneamente offline
-    if (estudosController.sessoes.isEmpty) {
-      _inputController.clear();
-      final agora = DateTime.now();
-      final respostaVazia = GeradorInsightsOffline.gerarResumoFallbackOffline(
-        const [],
-        estudosController.metaDiariaSegundos,
-      );
-      setState(() {
-        _mensagens = [
-          ..._mensagens,
-          MensagemMentor(isUsuario: true, texto: pergunta, timestamp: agora),
-          MensagemMentor(
-            isUsuario: false,
-            texto: respostaVazia,
-            timestamp: DateTime.now(),
-          ),
-        ];
-        _insightsExpandidos = false;
-      });
-      await _repository.salvarMensagens(_mensagens);
-      _rolarParaFim();
-      return;
-    }
 
     if (_apiKey == null || _apiKey!.isEmpty) {
       _abrirConfiguracaoChave();
@@ -135,7 +106,6 @@ class _TelaMentorState extends State<TelaMentor>
     setState(() {
       _mensagens = [..._mensagens, novaMsgUsuario];
       _enviando = true;
-      _insightsExpandidos = false;
     });
     _rolarParaFim();
 
@@ -191,7 +161,8 @@ class _TelaMentorState extends State<TelaMentor>
       }
     } on GeminiMentorException catch (e) {
       if (!mounted) return;
-      final textoErro = e.permiteFallbackOffline
+      final temSessoes = estudosController.sessoes.isNotEmpty;
+      final textoErro = (e.permiteFallbackOffline && temSessoes)
           ? '${e.mensagem}\n\n${GeradorInsightsOffline.gerarResumoFallbackOffline(estudosController.sessoes, estudosController.metaDiariaSegundos)}'
           : e.mensagem;
       setState(() {
@@ -207,17 +178,12 @@ class _TelaMentorState extends State<TelaMentor>
       await _repository.salvarMensagens(_mensagens);
     } catch (_) {
       if (!mounted) return;
-      final fallback = GeradorInsightsOffline.gerarResumoFallbackOffline(
-        estudosController.sessoes,
-        estudosController.metaDiariaSegundos,
-      );
       setState(() {
         _mensagens = [
           ..._mensagens,
           MensagemMentor(
             isUsuario: false,
-            texto:
-                'Não foi possível conectar à IA agora.\n\n$fallback',
+            texto: 'Não foi possível conectar à IA agora. Tente novamente em instantes.',
             timestamp: DateTime.now(),
           ),
         ];
@@ -236,7 +202,6 @@ class _TelaMentorState extends State<TelaMentor>
     if (!mounted) return;
     setState(() {
       _mensagens = [];
-      _insightsExpandidos = true;
       _sugestoesAtuais = _sortearSugestoes();
     });
   }
@@ -305,7 +270,7 @@ class _TelaMentorState extends State<TelaMentor>
                     ],
                   ),
                   const Text(
-                    'Preferências e padrões que o Mentor lembra mesmo depois que o chat limpa em 24h.',
+                    'Preferências e objetivos que o Mentor lembra mesmo após o chat limpar em 24h.',
                     style: TextStyle(
                       color: VanguardColors.textSecondary,
                       fontSize: 12,
@@ -323,7 +288,7 @@ class _TelaMentorState extends State<TelaMentor>
                           ),
                           decoration: VanguardTheme.inputDecoration(
                             label: 'Adicionar preferência',
-                            hint: 'Ex: Prefiro teoria de manhã e questões à noite',
+                            hint: 'Ex: Meu foco é o concurso da PRF',
                           ),
                         ),
                       ),
@@ -360,7 +325,7 @@ class _TelaMentorState extends State<TelaMentor>
                         radius: 12,
                       ),
                       child: const Text(
-                        'Nenhuma memória salva ainda. Conforme você conversar e contar suas preferências, o Mentor aprende automaticamente.',
+                        'Nenhuma memória salva ainda. Conforme você conversar e contar suas preferências ou concurso-alvo, o Mentor aprende automaticamente.',
                         style: TextStyle(
                           color: VanguardColors.textMuted,
                           fontSize: 13,
@@ -458,7 +423,7 @@ class _TelaMentorState extends State<TelaMentor>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      'Para conversar livremente com o Mentor IA (custo R\$ 0):\n'
+                      'Para conversar com o Mentor IA (custo R\$ 0):\n'
                       '1. Acesse aistudio.google.com/apikey\n'
                       '2. Crie sua chave gratuita do Google Gemini\n'
                       '3. Cole abaixo — ela fica salva só neste aparelho.',
@@ -561,172 +526,18 @@ class _TelaMentorState extends State<TelaMentor>
     });
   }
 
-  Color _corNivel(NivelInsight nivel) {
-    switch (nivel) {
-      case NivelInsight.alerta:
-        return VanguardColors.warning;
-      case NivelInsight.sucesso:
-        return VanguardColors.success;
-      case NivelInsight.info:
-        return VanguardColors.primary;
-    }
-  }
-
-  IconData _iconeNivel(NivelInsight nivel) {
-    switch (nivel) {
-      case NivelInsight.alerta:
-        return Icons.priority_high_rounded;
-      case NivelInsight.sucesso:
-        return Icons.verified_rounded;
-      case NivelInsight.info:
-        return Icons.insights_rounded;
-    }
-  }
-
-  Widget _construirInsightsOffline() {
-    return ListenableBuilder(
-      listenable: estudosController,
-      builder: (context, _) {
-        final insights = GeradorInsightsOffline.gerar(
-          estudosController.sessoes,
-          estudosController.metaDiariaSegundos,
-        );
-
-        return Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          decoration: VanguardTheme.cardDecoration(radius: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => setState(
-                  () => _insightsExpandidos = !_insightsExpandidos,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.bolt_rounded,
-                        color: VanguardColors.primary,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Diagnóstico Rápido (Offline • ${insights.length})',
-                          style: const TextStyle(
-                            color: VanguardColors.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        _insightsExpandidos
-                            ? Icons.expand_less_rounded
-                            : Icons.expand_more_rounded,
-                        color: VanguardColors.textMuted,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_insightsExpandidos)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: Column(
-                    children: insights.map((item) {
-                      final cor = _corNivel(item.nivel);
-                      return Container(
-                        margin: const EdgeInsets.only(top: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: VanguardColors.surface0,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: cor.withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: cor.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(
-                                _iconeNivel(item.nivel),
-                                color: cor,
-                                size: 16,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.categoria,
-                                    style: TextStyle(
-                                      color: cor,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 0.8,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item.titulo,
-                                    style: const TextStyle(
-                                      color: VanguardColors.textPrimary,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    item.descricao,
-                                    style: const TextStyle(
-                                      color: VanguardColors.textSecondary,
-                                      fontSize: 12,
-                                      height: 1.35,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _construirBarraStatusTopo() {
+  Widget _construirBarraTopoDiscreta() {
     final temChave = _apiKey != null && _apiKey!.isNotEmpty;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 12, 0),
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
       child: Row(
         children: [
           const Icon(
             Icons.schedule_rounded,
-            size: 14,
+            size: 13,
             color: VanguardColors.textMuted,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 5),
           const Expanded(
             child: Text(
               'Conversa temporária • limpa em 24h',
@@ -734,18 +545,18 @@ class _TelaMentorState extends State<TelaMentor>
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: VanguardColors.textMuted,
-                fontSize: 12,
+                fontSize: 11,
               ),
             ),
           ),
           if (_mensagens.isNotEmpty)
-            TextButton.icon(
+            IconButton(
+              tooltip: 'Nova conversa',
               onPressed: _enviando ? null : _limparConversa,
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text('Nova', style: TextStyle(fontSize: 12)),
-              style: TextButton.styleFrom(
-                foregroundColor: VanguardColors.textSecondary,
-                visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.refresh_rounded,
+                color: VanguardColors.textSecondary,
+                size: 20,
               ),
             ),
           IconButton(
@@ -818,84 +629,73 @@ class _TelaMentorState extends State<TelaMentor>
     );
   }
 
-  Widget _construirBannerConfigurarChave() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      padding: const EdgeInsets.all(14),
-      decoration: VanguardTheme.cardDecoration(
-        color: VanguardColors.primary.withValues(alpha: 0.08),
-        borderColor: VanguardColors.primary.withValues(alpha: 0.35),
-        radius: 14,
-      ),
-      child: Row(
-        children: [
-          const Icon(
-            Icons.auto_awesome_rounded,
-            color: VanguardColors.primary,
-            size: 24,
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ative o Chat com IA (Grátis)',
-                  style: TextStyle(
-                    color: VanguardColors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'Cole sua chave gratuita do Google Gemini para fazer qualquer pergunta sobre seus dados.',
-                  style: TextStyle(
-                    color: VanguardColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
+  Widget _construirBoasVindasLimpa(bool temChave) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Icon(
+              Icons.auto_awesome_rounded,
+              color: VanguardColors.primary,
+              size: 36,
             ),
-          ),
-          const SizedBox(width: 8),
-          ElevatedButton(
-            onPressed: _abrirConfiguracaoChave,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: VanguardColors.primary,
-              foregroundColor: VanguardColors.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              textStyle: const TextStyle(
-                fontSize: 12,
+            const SizedBox(height: 10),
+            const Text(
+              'Como posso ajudar hoje?',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: VanguardColors.textPrimary,
+                fontSize: 20,
                 fontWeight: FontWeight.bold,
               ),
             ),
-            child: const Text('Configurar'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _construirAreaChat() {
-    if (_mensagens.isEmpty) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+            const SizedBox(height: 6),
+            const Text(
+              'Pergunte sobre seus dados de estudo, concursos, editais, datas ou estratégias.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: VanguardColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+            if (!temChave) ...[
+              const SizedBox(height: 16),
+              Center(
+                child: ElevatedButton.icon(
+                  onPressed: _abrirConfiguracaoChave,
+                  icon: const Icon(Icons.key_rounded, size: 16),
+                  label: const Text('Configurar chave gratuita Gemini'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: VanguardColors.primary,
+                    foregroundColor: VanguardColors.onPrimary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 24),
             Row(
               children: [
                 const Expanded(
                   child: Text(
-                    'Sugestões para o Mentor',
+                    'Sugestões',
                     style: TextStyle(
-                      color: VanguardColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
+                      color: VanguardColors.textMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -903,7 +703,7 @@ class _TelaMentorState extends State<TelaMentor>
                   onPressed: () => setState(
                     () => _sugestoesAtuais = _sortearSugestoes(),
                   ),
-                  icon: const Icon(Icons.shuffle_rounded, size: 15),
+                  icon: const Icon(Icons.shuffle_rounded, size: 14),
                   label: const Text('Outras', style: TextStyle(fontSize: 12)),
                   style: TextButton.styleFrom(
                     foregroundColor: VanguardColors.primary,
@@ -912,7 +712,7 @@ class _TelaMentorState extends State<TelaMentor>
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -931,9 +731,11 @@ class _TelaMentorState extends State<TelaMentor>
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Widget _construirListaMensagens() {
     return ListView.builder(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -959,7 +761,7 @@ class _TelaMentorState extends State<TelaMentor>
                   ),
                   SizedBox(width: 10),
                   Text(
-                    'Analisando seus dados...',
+                    'Analisando e pesquisando...',
                     style: TextStyle(
                       color: VanguardColors.textSecondary,
                       fontSize: 13,
@@ -977,7 +779,7 @@ class _TelaMentorState extends State<TelaMentor>
           alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
           child: Container(
             constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.84,
+              maxWidth: MediaQuery.of(context).size.width * 0.86,
             ),
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(14),
@@ -1074,10 +876,12 @@ class _TelaMentorState extends State<TelaMentor>
 
     return Column(
       children: [
-        _construirBarraStatusTopo(),
-        _construirInsightsOffline(),
-        if (!temChave) _construirBannerConfigurarChave(),
-        Expanded(child: _construirAreaChat()),
+        _construirBarraTopoDiscreta(),
+        Expanded(
+          child: _mensagens.isEmpty
+              ? _construirBoasVindasLimpa(temChave)
+              : _construirListaMensagens(),
+        ),
         Container(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
           decoration: const BoxDecoration(
@@ -1099,7 +903,7 @@ class _TelaMentorState extends State<TelaMentor>
                     fontSize: 14,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'Pergunte sobre seus estudos...',
+                    hintText: 'Pergunte sobre estudos, concursos ou dados...',
                     hintStyle: const TextStyle(color: VanguardColors.textMuted),
                     filled: true,
                     fillColor: VanguardColors.surface0,
@@ -1185,41 +989,56 @@ class _TextoFormatadoMentor extends StatelessWidget {
         continue;
       }
 
-      // Títulos (#, ##, ###)
       final matchTitulo = RegExp(r'^#{1,3}\s+(.*)$').firstMatch(trim);
       if (matchTitulo != null) {
         final conteudo = matchTitulo.group(1)!.replaceAll('**', '');
         blocos.add(
           Padding(
-            padding: EdgeInsets.only(top: blocos.isEmpty ? 0 : 10, bottom: 4),
-            child: Text(
-              conteudo,
-              style: const TextStyle(
-                color: VanguardColors.primary,
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                height: 1.35,
-              ),
+            padding: EdgeInsets.only(top: blocos.isEmpty ? 0 : 14, bottom: 6),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 3,
+                  height: 14,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: VanguardColors.primary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    conteudo,
+                    style: const TextStyle(
+                      color: VanguardColors.textPrimary,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
         continue;
       }
 
-      // Listas com marcador (- , * , • )
       final matchLista = RegExp(r'^[-*•]\s+(.*)$').firstMatch(trim);
       if (matchLista != null) {
         blocos.add(
           Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 5),
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Padding(
-                  padding: EdgeInsets.only(top: 7, right: 8),
+                  padding: EdgeInsets.only(top: 8, right: 8),
                   child: Icon(
                     Icons.circle,
-                    size: 5,
+                    size: 4.5,
                     color: VanguardColors.primary,
                   ),
                 ),
@@ -1227,9 +1046,9 @@ class _TextoFormatadoMentor extends StatelessWidget {
                   child: Text.rich(
                     TextSpan(children: _parseInline(matchLista.group(1)!)),
                     style: const TextStyle(
-                      color: VanguardColors.textPrimary,
+                      color: Color(0xFFDCDCDC),
                       fontSize: 14,
-                      height: 1.45,
+                      height: 1.5,
                     ),
                   ),
                 ),
@@ -1240,24 +1059,23 @@ class _TextoFormatadoMentor extends StatelessWidget {
         continue;
       }
 
-      // Listas numeradas (1. , 2. )
       final matchNum = RegExp(r'^(\d+\.)\s+(.*)$').firstMatch(trim);
       if (matchNum != null) {
         blocos.add(
           Padding(
-            padding: const EdgeInsets.only(left: 2, bottom: 5),
+            padding: const EdgeInsets.only(left: 2, bottom: 6),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 7),
                   child: Text(
                     matchNum.group(1)!,
                     style: const TextStyle(
                       color: VanguardColors.primary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      height: 1.45,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.5,
                     ),
                   ),
                 ),
@@ -1265,9 +1083,9 @@ class _TextoFormatadoMentor extends StatelessWidget {
                   child: Text.rich(
                     TextSpan(children: _parseInline(matchNum.group(2)!)),
                     style: const TextStyle(
-                      color: VanguardColors.textPrimary,
+                      color: Color(0xFFDCDCDC),
                       fontSize: 14,
-                      height: 1.45,
+                      height: 1.5,
                     ),
                   ),
                 ),
@@ -1278,16 +1096,15 @@ class _TextoFormatadoMentor extends StatelessWidget {
         continue;
       }
 
-      // Parágrafo normal com inline bold/italic/code
       blocos.add(
         Padding(
-          padding: const EdgeInsets.only(bottom: 4),
+          padding: const EdgeInsets.only(bottom: 6),
           child: Text.rich(
             TextSpan(children: _parseInline(trim)),
             style: const TextStyle(
-              color: VanguardColors.textPrimary,
+              color: Color(0xFFDCDCDC),
               fontSize: 14,
-              height: 1.45,
+              height: 1.5,
             ),
           ),
         ),
@@ -1310,7 +1127,6 @@ class _TextoFormatadoMentor extends StatelessWidget {
         spans.add(TextSpan(text: texto.substring(ultimo, m.start)));
       }
       if (m.group(2) != null) {
-        // **negrito**
         spans.add(
           TextSpan(
             text: m.group(2),
@@ -1321,7 +1137,6 @@ class _TextoFormatadoMentor extends StatelessWidget {
           ),
         );
       } else if (m.group(3) != null) {
-        // *itálico*
         spans.add(
           TextSpan(
             text: m.group(3),
@@ -1332,7 +1147,6 @@ class _TextoFormatadoMentor extends StatelessWidget {
           ),
         );
       } else if (m.group(4) != null) {
-        // `código/destaque`
         spans.add(
           TextSpan(
             text: ' ${m.group(4)} ',

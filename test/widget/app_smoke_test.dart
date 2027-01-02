@@ -46,12 +46,13 @@ void main() {
     expect(find.text('Questões & Precisão'), findsOneWidget);
     expect(find.text('Tempo de Estudo'), findsOneWidget);
 
-    // Navegar para Mentor e verificar diagnóstico offline + perguntas rápidas + banner de chave
+    // Navegar para Mentor e verificar layout clean (sem cards offline) + sugestões
     await tester.tap(find.text('Mentor'));
     await tester.pumpAndSettle();
-    expect(find.text('Sem registros para analisar ainda'), findsOneWidget);
-    expect(find.text('Ative o Chat com IA (Grátis)'), findsOneWidget);
-    expect(find.text('Sugestões para o Mentor'), findsOneWidget);
+    expect(find.text('Como posso ajudar hoje?'), findsOneWidget);
+    expect(find.text('Configurar chave gratuita Gemini'), findsOneWidget);
+    expect(find.text('Sugestões'), findsOneWidget);
     expect(find.text('Outras'), findsOneWidget);
+    expect(find.text('Diagnóstico Rápido'), findsNothing);
   });
 }

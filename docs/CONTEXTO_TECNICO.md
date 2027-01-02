@@ -1,7 +1,7 @@
 # Contexto Técnico — Vanguard (`app_estudos`)
 
 > Documento vivo mantido pelo **Guardião de Contexto** (Dev Squad). Contém apenas fatos verificados diretamente no repositório.
-> Última verificação: **26/12/2026 (`v2.1.0+5` — Aba Mentor IA Híbrida + Memória Persistente)**.
+> Última verificação: **02/01/2027 (`v2.2.0+6` — Mentor Clean, Escopo Ampliado & Failover)**.
 
 ---
 
@@ -18,7 +18,7 @@
 
 ## 2. Stack, Versões e Dependências
 
-- **Flutter:** `3.44.9` (channel `stable`) / **Dart:** `3.12.2` / **Versão:** `2.1.0+5`
+- **Flutter:** `3.44.9` (channel `stable`) / **Dart:** `3.12.2` / **Versão:** `2.2.0+6`
 - **Dependências de produção (`pubspec.yaml`):**
   - `http: ^1.3.0`
   - `shared_preferences: ^2.5.5`
